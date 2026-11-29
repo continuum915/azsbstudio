@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- View models, entity index, search, profile model and service contracts.
+       No Avalonia or Azure SDK references, so everything here is unit-testable. -->
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AZBStudio.Tests" />
+  </ItemGroup>
+</Project>
