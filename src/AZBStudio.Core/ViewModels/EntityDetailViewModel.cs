@@ -32,10 +32,11 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     private readonly IEntityManager? _entities;
     private readonly ConnectionProfile? _profile;
 
-    public EntityDetailViewModel(EntityRowViewModel row, IEntityManager? entities, ConnectionProfile? profile = null)
+    public EntityDetailViewModel(EntityRowViewModel row, IEntityManager? entities, ConnectionProfile? profile = null, RoutingViewModel? routing = null)
     {
         ArgumentNullException.ThrowIfNull(row);
         Row = row;
+        Routing = routing;
         _entities = entities;
         _profile = profile;
         Tabs = BuildTabs(row.Kind);
@@ -48,6 +49,11 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     }
 
     public EntityRowViewModel Row { get; }
+
+    /// <summary>The "Routing &amp; send" tab; null only in tests that don't need it.</summary>
+    public RoutingViewModel? Routing { get; }
+
+    public bool HasRouting => Routing is not null;
 
     public EntityPath Path => Row.Path;
 

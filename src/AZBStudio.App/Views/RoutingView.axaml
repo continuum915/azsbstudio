@@ -1,0 +1,211 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:conv="using:AZBStudio.App.Converters"
+             x:Class="AZBStudio.App.Views.RoutingView"
+             x:DataType="vm:RoutingViewModel">
+  <Grid ColumnDefinitions="*,16,390">
+    <!-- Left: inbound and outbound routes -->
+    <StackPanel Grid.Column="0" Spacing="14">
+      <Border Classes="card" Padding="14,12">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="section" Text="What sends here" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding InboundEmptyText}" IsVisible="{Binding !HasInbound}" />
+          <ItemsControl ItemsSource="{Binding Inbound}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:EntityLink">
+                <Button Classes="link" Classes.missing="{Binding IsMissing}" Margin="0,1"
+                        Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}"
+                        Content="{Binding}" ContentTemplate="{StaticResource EntityLinkContent}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <TextBlock Classes="section" Text="{Binding OutboundTitle}" Margin="2,4,0,0" />
+      <Border Classes="card" Padding="14,12" IsVisible="{Binding !HasCards}">
+        <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding CardsEmptyText}" />
+      </Border>
+      <ItemsControl ItemsSource="{Binding Cards}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:RouteCard">
+            <Border Classes="card route" Classes.match="{Binding IsMatch}" Classes.nomatch="{Binding IsNoMatch}" Padding="12,10">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <Button Classes="link" HorizontalAlignment="Left"
+                          Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Entity}"
+                          Content="{Binding Entity}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" IsVisible="{Binding HasOutcome}">
+                    <Border Classes="tag" Classes.ok="{Binding IsMatch}" Classes.no="{Binding IsNoMatch}" Classes.unk="{Binding IsUnknown}">
+                      <TextBlock Text="{Binding OutcomeLabel}" />
+                    </Border>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding OutcomeReason}" IsVisible="{Binding HasOutcome}"
+                           Foreground="{DynamicResource Muted}" />
+
+                <ItemsControl ItemsSource="{Binding Rules}" IsVisible="{Binding HasRules}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:RouteRuleLine">
+                      <StackPanel Margin="0,2" Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Border Classes="kb k-rule"><TextBlock Text="R" /></Border>
+                          <TextBlock Text="{Binding Name}" FontWeight="Medium" VerticalAlignment="Center" />
+                          <Border Classes="tag rule" VerticalAlignment="Center"><TextBlock Text="{Binding Kind}" /></Border>
+                        </StackPanel>
+                        <SelectableTextBlock Classes="mono" Text="{Binding Filter}" TextWrapping="Wrap" Margin="26,0,0,0"
+                                             IsVisible="{Binding Filter, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="26,0,0,0" IsVisible="{Binding HasAction}">
+                          <TextBlock Classes="muted small" Text="then" VerticalAlignment="Center" />
+                          <SelectableTextBlock Classes="mono" Text="{Binding Action}" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <StackPanel IsVisible="{Binding HasForward}" Spacing="2">
+                  <TextBlock Classes="muted small" Text="Forwards to" />
+                  <ItemsControl ItemsSource="{Binding Forward}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:HopRow">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
+                          <TextBlock Text="↳" Classes="muted" VerticalAlignment="Center" />
+                          <Button Classes="link" Classes.missing="{Binding Link.IsMissing}"
+                                  Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Link}"
+                                  Content="{Binding Link}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                          <Border Classes="tag err" IsVisible="{Binding HasProblem}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Problem}" />
+                          </Border>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
+                <StackPanel IsVisible="{Binding HasDeadLetter}" Spacing="2">
+                  <TextBlock Classes="muted small" Text="Dead letters go to" />
+                  <ItemsControl ItemsSource="{Binding DeadLetter}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:HopRow">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
+                          <TextBlock Text="↳" Classes="muted" VerticalAlignment="Center" />
+                          <Button Classes="link" Classes.missing="{Binding Link.IsMissing}"
+                                  Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Link}"
+                                  Content="{Binding Link}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                          <Border Classes="tag err" IsVisible="{Binding HasProblem}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Problem}" />
+                          </Border>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
+                <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding EmptyText}" IsVisible="{Binding HasEmptyText}" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+
+    <!-- Right: test a message, and send it -->
+    <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="section" Text="Test a message" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <ToggleButton Classes="seg" Content="Fields" IsChecked="{Binding IsFieldsMode, Mode=OneWay}" Command="{Binding UseFieldsCommand}" />
+            <ToggleButton Classes="seg" Content="Paste JSON" IsChecked="{Binding IsJsonMode, Mode=OneWay}" Command="{Binding UseJsonCommand}" />
+          </StackPanel>
+        </Grid>
+        <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TestHint}" />
+
+        <!-- Fields mode -->
+        <StackPanel Spacing="8" IsVisible="{Binding IsFieldsMode}">
+          <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto,6,Auto,Auto">
+            <TextBlock Classes="muted small" Text="Subject (Label)" />
+            <TextBox Grid.Row="1" Text="{Binding Subject}" PlaceholderText="e.g. OrderPlaced" />
+            <TextBlock Grid.Column="2" Classes="muted small" Text="Correlation ID" />
+            <TextBox Grid.Column="2" Grid.Row="1" Text="{Binding CorrelationId}" />
+            <TextBlock Grid.Row="3" Classes="muted small" Text="Session ID" />
+            <TextBox Grid.Row="4" Text="{Binding SessionId}" />
+            <TextBlock Grid.Row="3" Grid.Column="2" Classes="muted small" Text="Content type" />
+            <TextBox Grid.Row="4" Grid.Column="2" Text="{Binding ContentType}" />
+          </Grid>
+          <TextBlock Classes="muted small" Text="Application properties" />
+          <ItemsControl ItemsSource="{Binding Properties}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TestPropertyRow">
+                <Grid ColumnDefinitions="*,6,*,4,Auto">
+                  <TextBox Text="{Binding Name}" PlaceholderText="name" />
+                  <TextBox Grid.Column="2" Text="{Binding Value}" PlaceholderText="value" />
+                  <Button Grid.Column="4" Classes="btn ghost sm" Content="✕" ToolTip.Tip="Remove property"
+                          Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).RemovePropertyCommand}" CommandParameter="{Binding}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Classes="btn ghost sm" Content="+ Add property" Command="{Binding AddPropertyCommand}" HorizontalAlignment="Left" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="Numbers and true/false are sent as numbers and booleans; everything else as text." />
+        </StackPanel>
+
+        <!-- JSON mode -->
+        <StackPanel Spacing="6" IsVisible="{Binding IsJsonMode}">
+          <TextBox Classes="mono" Text="{Binding Json}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="140" MaxHeight="320" FontFamily="{DynamicResource MonoFont}" />
+          <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding JsonError}" IsVisible="{Binding HasJsonError}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="System properties at the top level (Subject, CorrelationId, SessionId…), application properties under ApplicationProperties." />
+        </StackPanel>
+
+        <TextBlock Classes="muted small" Text="Body" />
+        <TextBox Text="{Binding Body}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" FontFamily="{DynamicResource MonoFont}" />
+
+        <!-- Result -->
+        <Border Background="{DynamicResource Surface2}" CornerRadius="8" Padding="10,8">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding ResultSummary}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding SelfOutcome}"
+                       IsVisible="{Binding SelfOutcome, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <Border Classes="banner warn" CornerRadius="6" IsVisible="{Binding NothingMatches}">
+              <TextBlock TextWrapping="Wrap" Text="No subscription matches. Service Bus accepts the send and then drops the message." />
+            </Border>
+            <TextBlock Classes="small" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" IsVisible="{Binding HasUnknowns}"
+                       Text="Some filters use syntax this preview can't evaluate, so the broker may route differently." />
+            <ItemsControl ItemsSource="{Binding Landings}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LandingChip">
+                  <Border Classes="landing" Classes.lost="{Binding IsLost}" ToolTip.Tip="{Binding Route}">
+                    <Button Classes="link" Padding="0"
+                            Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Link}"
+                            Content="{Binding Link}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <Button Classes="btn primary" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
+                  ToolTip.Tip="{Binding SendDisabledReason}" />
+          <TextBlock Grid.Column="1" Classes="small" TextWrapping="Wrap" VerticalAlignment="Center"
+                     Text="{Binding SendStatus}" IsVisible="{Binding HasSendStatus}"
+                     Classes.bad="{Binding SendFailed}" />
+        </Grid>
+        <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding SendDisabledReason}"
+                   IsVisible="{Binding SendDisabledReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

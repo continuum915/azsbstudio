@@ -68,15 +68,15 @@ public class SqlFilterTests
     public void Reason_names_the_actual_and_expected_values()
     {
         var result = FilterEvaluator.EvaluateSql("region = 'EU'", Msg(("region", "US")));
-        Assert.Equal("Region is 'US', the rule needs 'EU'", result.Reason);
+        Assert.Equal("region is 'US', the rule needs 'EU'", result.Reason);
     }
 
     [Fact]
     public void Reason_when_property_missing()
     {
-        Assert.Equal("Region is not set", FilterEvaluator.EvaluateSql("region = 'EU'", Msg()).Reason);
-        Assert.Equal("Total is 100, the rule needs more than 300", FilterEvaluator.EvaluateSql("total > 300", Msg(("total", 100L))).Reason);
-        Assert.Equal("Total is 100, the rule needs more than 300", FilterEvaluator.EvaluateSql("300 < total", Msg(("total", 100L))).Reason);
+        Assert.Equal("region is not set", FilterEvaluator.EvaluateSql("region = 'EU'", Msg()).Reason);
+        Assert.Equal("total is 100, the rule needs more than 300", FilterEvaluator.EvaluateSql("total > 300", Msg(("total", 100L))).Reason);
+        Assert.Equal("total is 100, the rule needs more than 300", FilterEvaluator.EvaluateSql("300 < total", Msg(("total", 100L))).Reason);
     }
 
     [Fact]

@@ -74,7 +74,7 @@ public class RoutingGraphTests
 
         var us = result.Evaluations.Single(e => e.Subscription.Name == "us-warehouse");
         Assert.Equal(FilterOutcome.NoMatch, us.Outcome);
-        Assert.Equal("Region is 'EU', the rule needs 'US'", us.Reason);
+        Assert.Equal("region is 'EU', the rule needs 'US'", us.Reason);
     }
 
     [Fact]

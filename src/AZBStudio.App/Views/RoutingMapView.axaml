@@ -1,0 +1,179 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.RoutingMapView"
+             x:DataType="vm:RoutingMapViewModel">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
+            BorderThickness="0,0,0,1" Padding="20,14">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="h1" Text="Routing map" />
+        <TextBlock Classes="muted" TextWrapping="Wrap"
+                   Text="Every topic with its subscriptions' filters and forward chains, then queues that forward. Click any name to open it." />
+      </StackPanel>
+    </Border>
+    <ScrollViewer>
+      <StackPanel Margin="20,16,20,28" Spacing="14">
+        <!-- Problems -->
+        <Border Classes="card" Padding="14,12">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="section" Text="{Binding ProblemsTitle}" VerticalAlignment="Center" />
+              <Border Classes="problem-badge" IsVisible="{Binding HasProblems}" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Problems.Count}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Classes="muted" IsVisible="{Binding !HasProblems}" TextWrapping="Wrap"
+                       Text="Every forward points at an entity that exists, and every subscription can receive messages." />
+            <ItemsControl ItemsSource="{Binding Problems}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ProblemRow">
+                  <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
+                    <Border Classes="tag" Classes.err="{Binding IsError}" Classes.warn="{Binding !IsError}" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding SeverityLabel}" />
+                    </Border>
+                    <Button Grid.Column="1" Classes="link"
+                            Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Entity}"
+                            Content="{Binding Entity}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                    <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- Topics -->
+        <TextBlock Classes="section" Text="Topics" Margin="2,4,0,0" IsVisible="{Binding HasTopics}" />
+        <ItemsControl ItemsSource="{Binding Topics}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:MapSection">
+              <Border Classes="card" Padding="12,10">
+                <StackPanel Spacing="6">
+                  <WrapPanel ItemSpacing="6" LineSpacing="4">
+                    <Button Classes="link"
+                            Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Head}"
+                            Content="{Binding Head}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                    <TextBlock Classes="muted small" Text="fed by" VerticalAlignment="Center" IsVisible="{Binding HasSources}" />
+                    <ItemsControl ItemsSource="{Binding Sources}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel ItemSpacing="4" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:EntityLink">
+                          <Button Classes="link"
+                                  Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}"
+                                  Content="{Binding}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </WrapPanel>
+                  <TextBlock Classes="muted" Margin="26,0,0,0" Text="No subscriptions: messages sent here are dropped." IsVisible="{Binding !HasLines}" />
+                  <ItemsControl ItemsSource="{Binding Lines}" Margin="18,0,0,0">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:MapLine">
+                        <WrapPanel ItemSpacing="6" LineSpacing="2" Margin="0,2">
+                          <TextBlock Text="├" Classes="muted" VerticalAlignment="Center" />
+                          <Button Classes="link"
+                                  Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Entity}"
+                                  Content="{Binding Entity}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                          <Border Classes="tag rule" VerticalAlignment="Center" IsVisible="{Binding HasFilter}" MaxWidth="360">
+                            <TextBlock Text="{Binding Filter}" TextTrimming="CharacterEllipsis" />
+                          </Border>
+                          <ItemsControl ItemsSource="{Binding Chain}" IsVisible="{Binding HasChain}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><WrapPanel ItemSpacing="2" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:EntityLink">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                  <TextBlock Text="→" Classes="muted" VerticalAlignment="Center" />
+                                  <Button Classes="link" Classes.missing="{Binding IsMissing}"
+                                          Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}"
+                                          Content="{Binding}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                                </StackPanel>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Border Classes="tag err" VerticalAlignment="Center" IsVisible="{Binding HasProblem}">
+                            <TextBlock Text="{Binding Problem}" />
+                          </Border>
+                        </WrapPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Queues -->
+        <TextBlock Classes="section" Text="Queues that forward or receive forwards" Margin="2,4,0,0" IsVisible="{Binding HasQueues}" />
+        <ItemsControl ItemsSource="{Binding Queues}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:MapSection">
+              <Border Classes="card" Padding="12,10">
+                <StackPanel Spacing="6">
+                  <WrapPanel ItemSpacing="6" LineSpacing="4">
+                    <Button Classes="link"
+                            Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding Head}"
+                            Content="{Binding Head}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                    <TextBlock Classes="muted small" Text="fed by" VerticalAlignment="Center" IsVisible="{Binding HasSources}" />
+                    <ItemsControl ItemsSource="{Binding Sources}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel ItemSpacing="4" /></ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:EntityLink">
+                          <Button Classes="link"
+                                  Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}"
+                                  Content="{Binding}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </WrapPanel>
+                  <ItemsControl ItemsSource="{Binding Lines}" Margin="18,0,0,0">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:MapLine">
+                        <WrapPanel ItemSpacing="6" Margin="0,2">
+                          <TextBlock Text="├" Classes="muted" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Entity.Note}" Classes="muted small" VerticalAlignment="Center" />
+                          <ItemsControl ItemsSource="{Binding Chain}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><WrapPanel ItemSpacing="2" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:EntityLink">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                  <TextBlock Text="→" Classes="muted" VerticalAlignment="Center" />
+                                  <Button Classes="link" Classes.missing="{Binding IsMissing}"
+                                          Command="{Binding $parent[UserControl].((vm:RoutingMapViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}"
+                                          Content="{Binding}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                                </StackPanel>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Border Classes="tag err" VerticalAlignment="Center" IsVisible="{Binding HasProblem}">
+                            <TextBlock Text="{Binding Problem}" />
+                          </Border>
+                        </WrapPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Classes="muted small" Text="{Binding QuietQueuesText}" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

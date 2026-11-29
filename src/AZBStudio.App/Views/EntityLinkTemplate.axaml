@@ -1,0 +1,15 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:vm="using:AZBStudio.Core.ViewModels">
+  <!-- Content of an entity link button: kind badge, name, optional note. -->
+  <DataTemplate x:Key="EntityLinkContent" x:DataType="vm:EntityLink">
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <Border Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}"
+              Classes.k-sub="{Binding IsSubscription}" VerticalAlignment="Center">
+        <TextBlock Text="{Binding KindLetter}" />
+      </Border>
+      <TextBlock Classes="lname" Text="{Binding Label}" VerticalAlignment="Center" />
+      <TextBlock Classes="muted small" Text="{Binding Note}" IsVisible="{Binding HasNote}" VerticalAlignment="Center" />
+    </StackPanel>
+  </DataTemplate>
+</ResourceDictionary>

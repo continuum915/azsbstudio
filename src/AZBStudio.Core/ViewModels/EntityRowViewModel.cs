@@ -136,6 +136,13 @@ public sealed partial class EntityRowViewModel : ViewModelBase
     /// <summary>Whether live counts apply: topics and rules have no message counts of their own.</summary>
     public bool HasCounts => IsQueue || IsSubscription;
 
+    /// <summary>Routing problems on this entity (broken forward, no rules…), for the sidebar badge.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProblem))]
+    public partial string? ProblemText { get; set; }
+
+    public bool HasProblem => ProblemText is not null;
+
     internal static string Format(long value) => value switch
     {
         >= 1_000_000 => (value / 1_000_000d).ToString("0.#", CultureInfo.CurrentCulture) + "M",

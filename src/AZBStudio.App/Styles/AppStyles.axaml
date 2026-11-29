@@ -217,4 +217,70 @@
     <Setter Property="Padding" Value="12,8" />
     <Setter Property="MinHeight" Value="36" />
   </Style>
+
+  <!-- Routing -->
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="2,1" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <Style Selector="Button.link TextBlock.lname">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="Button.link.missing TextBlock.lname">
+    <Setter Property="Foreground" Value="{DynamicResource Err}" />
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+  </Style>
+  <Style Selector="Border.tag.ok"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
+  <Style Selector="Border.tag.ok > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.no"><Setter Property="Background" Value="{DynamicResource Surface2}" /></Style>
+  <Style Selector="Border.tag.no > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Muted}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.unk, Border.tag.warn"><Setter Property="Background" Value="{DynamicResource WarnSoft}" /></Style>
+  <Style Selector="Border.tag.unk > TextBlock, Border.tag.warn > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Warn}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.err"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.err > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.route.nomatch">
+    <Setter Property="Opacity" Value="0.62" />
+  </Style>
+  <Style Selector="Border.route.match">
+    <Setter Property="BorderBrush" Value="{DynamicResource Ok}" />
+  </Style>
+  <Style Selector="Border.landing">
+    <Setter Property="Background" Value="{DynamicResource OkSoft}" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="4,2,10,2" />
+  </Style>
+  <Style Selector="Border.landing.lost">
+    <Setter Property="Background" Value="{DynamicResource ErrSoft}" />
+  </Style>
+  <Style Selector="Border.problem-badge">
+    <Setter Property="Background" Value="{DynamicResource Err}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="5,0" />
+    <Setter Property="MinWidth" Value="16" />
+  </Style>
+  <Style Selector="Border.problem-badge > TextBlock">
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.warn-glyph">
+    <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="Button.btn:disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="ToggleButton.seg">
+    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="26" />
+  </Style>
 </Styles>
