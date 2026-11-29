@@ -1,3 +1,4 @@
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Secrets;
@@ -7,8 +8,10 @@ using E = AZBStudio.Tests.Fakes.Entities;
 
 namespace AZBStudio.Tests;
 
-public class MainWindowViewModelTests
+public sealed class MainWindowViewModelTests : IDisposable
 {
+    private readonly TempDir _dir = new();
+
     private readonly FakeProfileStore _store = new(
         new EmulatorProfile { Name = "Local" },
         new AzureProfile { Name = "Prod", ReadOnly = true });
@@ -17,7 +20,10 @@ public class MainWindowViewModelTests
     private readonly FakeDialogService _dialogs = new();
     private readonly FakeConnectionService _connections = new(E.Queue("orders"), E.Queue("billing"), E.Topic("order-events"));
 
-    private MainWindowViewModel Create() => new(_store, _secrets, _connections, _dialogs);
+    private MainWindowViewModel Create() =>
+        new(_store, _secrets, _connections, _dialogs, new SqliteEntityCache(id => _dir.File($"{id:N}.db")));
+
+    public void Dispose() => _dir.Dispose();
 
     [Fact]
     public async Task Loading_profiles_connects_to_the_first_and_lists_entities()
@@ -30,7 +36,7 @@ public class MainWindowViewModelTests
         Assert.Equal("Local", vm.ActiveProfile?.Name);
         Assert.True(vm.IsEmulatorConnected);
         Assert.False(vm.IsReadOnlyConnected);
-        Assert.Equal(3, vm.EntityCount);
+        Assert.Equal(3, vm.Browser.EntityCount);
         Assert.NotNull(vm.LastSyncedAt);
         Assert.True(vm.RefreshCommand.CanExecute(null));
     }
@@ -59,32 +65,53 @@ public class MainWindowViewModelTests
 
         Assert.Contains("No secret saved", vm.ErrorText, StringComparison.Ordinal);
         Assert.False(vm.IsConnected);
-        Assert.Empty(vm.VisibleEntities);
+        Assert.Empty(vm.Browser.Rows);
     }
 
     [Fact]
-    public void Search_text_filters_visible_entities()
+    public async Task Second_connect_shows_the_cache_before_syncing()
     {
         var vm = Create();
-        vm.SetEntities([EntityPath.Queue("orders"), EntityPath.Queue("billing"), EntityPath.TopicPath("order-events")]);
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _connections.Entities.All.Add(E.Queue("added-later"));
 
-        vm.SearchText = "order";
+        await vm.RetryCommand.ExecuteAsync(null);
 
-        Assert.Equal(["order-events", "orders"], vm.VisibleEntities.Select(e => e.FullPath));
+        Assert.Equal(4, vm.Browser.EntityCount);
+        Assert.True(vm.Browser.Find(Core.Entities.EntityPath.Queue("added-later"))!.IsNew);
+        Assert.False(vm.IsFromCache);
     }
 
     [Fact]
-    public void Selection_survives_a_filter_that_still_shows_it()
+    public async Task Deleted_entity_stays_greyed_until_seen_then_leaves_the_tree()
     {
         var vm = Create();
-        vm.SetEntities([EntityPath.Queue("orders"), EntityPath.Queue("billing")]);
-        vm.SelectedEntity = vm.VisibleEntities.Single(e => e.FullPath == "orders");
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _connections.Entities.All.RemoveAll(e => e.Path.Name == "billing");
 
-        vm.SearchText = "ord";
-        Assert.Equal("orders", vm.SelectedEntity?.FullPath);
+        await vm.RefreshCommand.ExecuteAsync(null);
+        var billing = vm.Browser.Rows.Single(r => r.Name == "billing");
+        Assert.True(billing.IsRemoved);
 
-        vm.SearchText = "bill";
-        Assert.Null(vm.SelectedEntity);
+        // It was on screen during that sync, so the next sync hides it.
+        await vm.RefreshCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(vm.Browser.Rows, r => r.Name == "billing");
+
+        vm.Browser.Filter = BrowserFilter.RecentlyRemoved;
+        Assert.Equal("billing", Assert.Single(vm.Browser.Rows).Name);
+    }
+
+    [Fact]
+    public async Task Selecting_a_row_opens_the_detail_on_the_routing_tab()
+    {
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+
+        vm.Browser.SelectedRow = vm.Browser.Rows.First(r => r.Name == "orders");
+
+        Assert.NotNull(vm.Detail);
+        Assert.True(vm.Detail!.IsRoutingTab);
+        Assert.Equal(["Routing & send", "Messages", "Dead-letter", "Settings"], vm.Detail.Tabs.Select(t => t.Label));
     }
 
     [Fact]

@@ -23,6 +23,32 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         _profiles = profiles;
         _secrets = secrets;
+
+        // Live counts are fetched only for rows the virtualized list has realized on screen.
+        EntityList.ContainerPrepared += (_, e) =>
+        {
+            if (e.Container.DataContext is EntityRowViewModel row)
+            {
+                viewModel.RowShown(row);
+            }
+        };
+        EntityList.ContainerClearing += (_, e) =>
+        {
+            if (e.Container.DataContext is EntityRowViewModel row)
+            {
+                viewModel.RowHidden(row);
+            }
+        };
+        EntityList.ContainerIndexChanged += (_, e) =>
+        {
+            if (e.Container.DataContext is EntityRowViewModel row)
+            {
+                viewModel.RowShown(row);
+            }
+        };
+
+        Activated += (_, _) => viewModel.IsWindowActive = true;
+        Deactivated += (_, _) => viewModel.IsWindowActive = false;
     }
 
     protected override async void OnOpened(EventArgs e)

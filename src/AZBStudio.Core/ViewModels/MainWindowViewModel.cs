@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
-using AZBStudio.Core.Search;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -18,28 +18,60 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ISecretStore _secrets;
     private readonly IConnectionService _connectionService;
     private readonly IDialogService _dialogs;
-    private readonly EntityIndex _index = new();
-    private readonly Dictionary<EntityPath, EntityRowViewModel> _rows = [];
+    private readonly IEntityCache _cache;
+    private readonly EntitySyncService _sync;
     private IProfileConnection? _connection;
+    private RuntimeCountsLoader? _counts;
+    private CancellationTokenSource? _backgroundCts;
+    private int _syncGeneration;
 
     public MainWindowViewModel(
         IProfileStore profileStore,
         ISecretStore secrets,
         IConnectionService connectionService,
         IDialogService dialogs,
+        IEntityCache cache,
         SecretStoreStatus? secretStatus = null)
     {
         _profileStore = profileStore;
         _secrets = secrets;
         _connectionService = connectionService;
         _dialogs = dialogs;
+        _cache = cache;
+        _sync = new EntitySyncService(cache, TimeProvider.System);
         SecretWarning = secretStatus?.Warning;
+        Browser.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EntityBrowserViewModel.SelectedRow))
+            {
+                OnSelectedRowChanged();
+            }
+            else if (e.PropertyName is nameof(EntityBrowserViewModel.EntityCount) or nameof(EntityBrowserViewModel.RemovedCount))
+            {
+                OnPropertyChanged(nameof(StatusEntityText));
+            }
+        };
     }
 
-    public ObservableCollection<ProfileItemViewModel> Profiles { get; } = [];
+    /// <summary>The sidebar.</summary>
+    public EntityBrowserViewModel Browser { get; } = new();
 
-    /// <summary>The filtered, flattened entity list bound to the virtualized list.</summary>
-    public ObservableCollection<EntityRowViewModel> VisibleEntities { get; } = [];
+    /// <summary>The selected entity's main pane, or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelection))]
+    public partial EntityDetailViewModel? Detail { get; set; }
+
+    public bool HasSelection => Detail is not null;
+
+    /// <summary>Set by the window; background count refresh pauses while the window is not focused.</summary>
+    public bool IsWindowActive { get; set; } = true;
+
+    /// <summary>Wired by the view: which rows are realized on screen.</summary>
+    public void RowShown(EntityRowViewModel row) => _counts?.RowShown(row);
+
+    public void RowHidden(EntityRowViewModel row) => _counts?.RowHidden(row);
+
+    public ObservableCollection<ProfileItemViewModel> Profiles { get; } = [];
 
     /// <summary>Shown when the OS has no secret store and keys only live for this session.</summary>
     public string? SecretWarning { get; }
@@ -50,21 +82,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
-
-    [ObservableProperty]
-    public partial EntityRowViewModel? SelectedEntity { get; set; }
-
-    [ObservableProperty]
-    public partial string SearchText { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial bool IsProfileMenuOpen { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SyncText))]
+    [NotifyPropertyChangedFor(nameof(SyncText), nameof(SidebarFootText))]
     public partial bool IsSyncing { get; set; }
+
+    /// <summary>True while the list shows cached data that the first sync hasn't confirmed yet.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarFootText))]
+    public partial bool IsFromCache { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SyncText), nameof(StatusSyncText))]
@@ -73,10 +104,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     public partial string? ErrorText { get; set; }
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusEntityText))]
-    public partial int EntityCount { get; set; }
 
     public bool HasError => ErrorText is not null;
 
@@ -100,7 +127,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public string StatusProfileText => ConnectedProfile is null ? "Not connected" : ConnectedProfile.Name;
 
-    public string StatusEntityText => $"{EntityCount} entities";
+    public string StatusEntityText => Browser.RemovedCount > 0
+        ? $"{Browser.EntityCount:N0} entities · {Browser.RemovedCount} removed"
+        : $"{Browser.EntityCount:N0} entities";
+
+    public string SidebarFootText => IsFromCache
+        ? $"From cache · {Browser.EntityCount:N0} entities · {(IsSyncing ? "syncing…" : "not synced")}"
+        : IsSyncing ? "Syncing…" : $"{Browser.EntityCount:N0} entities · {SyncText}";
 
     public string StatusSyncText => LastSyncedAt is { } at ? $"Last sync {at.ToLocalTime():HH:mm:ss}" : "Never synced";
 
@@ -110,8 +143,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         AutoRefreshInterval.OneMinute => "Auto-refresh 1 min",
         var interval => $"Auto-refresh {(int)interval} min",
     };
-
-    partial void OnSearchTextChanged(string value) => ApplyFilter();
 
     [RelayCommand]
     private async Task LoadProfilesAsync(CancellationToken cancellationToken)
@@ -259,11 +290,23 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await DisconnectAsync().ConfigureAwait(true);
         ErrorText = null;
         IsSyncing = true;
+        var profile = ActiveProfile.Profile;
         try
         {
-            _connection = await _connectionService.ConnectAsync(ActiveProfile.Profile, cancellationToken).ConfigureAwait(true);
+            // Show the last-known entity list at once; the sync below reconciles it.
+            var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            if (cached.Count > 0)
+            {
+                Browser.Load(cached);
+                IsFromCache = true;
+            }
+
+            _connection = await _connectionService.ConnectAsync(profile, cancellationToken).ConfigureAwait(true);
             ConnectedProfile = _connection.Profile;
             OnPropertyChanged(nameof(StatusRefreshText));
+            _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
+            _counts.EntityNotFound += OnEntityNotFound;
+            StartBackgroundLoops();
             await SyncAsync(cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
@@ -284,6 +327,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private async Task DisconnectAsync()
     {
+        _backgroundCts?.Cancel();
+        _backgroundCts?.Dispose();
+        _backgroundCts = null;
+        if (_counts is not null)
+        {
+            _counts.EntityNotFound -= OnEntityNotFound;
+            _counts.Dispose();
+            _counts = null;
+        }
+
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(true);
@@ -292,7 +345,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         ConnectedProfile = null;
         LastSyncedAt = null;
-        SetEntities([]);
+        IsFromCache = false;
+        Detail = null;
+        Browser.Load([]);
     }
 
     /// <summary>Reconnects to the active profile after a failure.</summary>
@@ -323,51 +378,141 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
     }
 
-    // TODO(M2): show the SQLite cache first, then reconcile in the background via IEntityCache.
     private async Task SyncAsync(CancellationToken cancellationToken)
     {
-        if (_connection is null)
+        if (_connection is null || ConnectedProfile is null)
         {
             return;
         }
 
-        var found = new List<EntityPath>();
-        await foreach (var entity in _connection.Entities.ListQueuesAndTopicsAsync(cancellationToken).ConfigureAwait(true))
+        var generation = ++_syncGeneration;
+        var profileId = ConnectedProfile.Id;
+
+        // Greyed-out rows the user has now seen leave the tree on this sync.
+        await _cache.MarkSeenAsync(profileId, Browser.ShownRemovedPaths(), cancellationToken).ConfigureAwait(true);
+
+        var outcome = await _sync.SyncAsync(profileId, _connection.Entities, cancellationToken).ConfigureAwait(true);
+        if (generation != _syncGeneration || ConnectedProfile?.Id != profileId)
         {
-            found.Add(entity.Path);
+            return; // A newer sync or a profile switch superseded this one.
         }
 
-        SetEntities(found);
+        Browser.Load(outcome.Entities, outcome.Diff);
+        IsFromCache = false;
         LastSyncedAt = DateTimeOffset.Now;
-    }
-
-    internal void SetEntities(IReadOnlyCollection<EntityPath> paths)
-    {
-        _rows.Clear();
-        foreach (var path in paths)
+        if (outcome.FailedTopics.Count > 0)
         {
-            _rows[path] = new EntityRowViewModel(path);
+            ErrorText = $"Could not list subscriptions for {string.Join(", ", outcome.FailedTopics.Take(3))}"
+                + (outcome.FailedTopics.Count > 3 ? $" and {outcome.FailedTopics.Count - 3} more." : ".");
         }
 
-        _index.Replace(paths);
-        EntityCount = paths.Count;
-        ApplyFilter();
+        OnPropertyChanged(nameof(SidebarFootText));
     }
 
-    private void ApplyFilter()
+    /// <summary>Clears this profile's entity cache and syncs from scratch.</summary>
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    private async Task ClearCacheAsync(CancellationToken cancellationToken)
     {
-        var selected = SelectedEntity?.Path;
-        VisibleEntities.Clear();
-        foreach (var path in _index.Search(SearchText))
+        if (ConnectedProfile is null)
         {
-            VisibleEntities.Add(_rows[path]);
+            return;
         }
 
-        SelectedEntity = selected is { } p && _rows.TryGetValue(p, out var row) && VisibleEntities.Contains(row) ? row : null;
+        await _cache.ClearAsync(ConnectedProfile.Id, cancellationToken).ConfigureAwait(true);
+        Browser.Load([]);
+        await RefreshAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    private void OnSelectedRowChanged()
+    {
+        var row = Browser.SelectedRow;
+        if (row is null)
+        {
+            Detail = null;
+            return;
+        }
+
+        if (Detail?.Row == row)
+        {
+            return;
+        }
+
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile);
+        _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
+    }
+
+    /// <summary>An operation got "not found": mark the stale entry removed on the spot, as a sync would.</summary>
+    private async void OnEntityNotFound(object? sender, EntityPath path)
+    {
+        if (ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        try
+        {
+            await _cache.MarkRemovedAsync(profile.Id, path, DateTimeOffset.UtcNow).ConfigureAwait(true);
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+        }
+#pragma warning disable CA1031 // async void event handler.
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+    }
+
+    private void StartBackgroundLoops()
+    {
+        _backgroundCts = new CancellationTokenSource();
+        _ = CountsLoopAsync(_backgroundCts.Token);
+        if (ConnectedProfile?.AutoRefresh is { } interval and not AutoRefreshInterval.Off)
+        {
+            _ = AutoSyncLoopAsync(TimeSpan.FromMinutes((int)interval), _backgroundCts.Token);
+        }
+    }
+
+    /// <summary>Refreshes visible counts every 20 seconds while the window is focused.</summary>
+    private async Task CountsLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(true))
+            {
+                if (IsWindowActive && _counts is not null)
+                {
+                    await _counts.RefreshVisibleAsync(cancellationToken).ConfigureAwait(true);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task AutoSyncLoopAsync(TimeSpan interval, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(true))
+            {
+                if (!IsSyncing)
+                {
+                    await RefreshAsync(cancellationToken).ConfigureAwait(true);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
+        _backgroundCts?.Cancel();
+        _backgroundCts?.Dispose();
+        _counts?.Dispose();
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(false);
