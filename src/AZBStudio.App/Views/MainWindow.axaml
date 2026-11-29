@@ -1,0 +1,82 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:AZBStudio.Core.ViewModels"
+        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="760"
+        x:Class="AZBStudio.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="{Binding WindowTitle}"
+        Width="1200" Height="760" MinWidth="800" MinHeight="500">
+
+  <Window.KeyBindings>
+    <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
+  </Window.KeyBindings>
+
+  <DockPanel>
+    <!-- Status bar -->
+    <Border DockPanel.Dock="Bottom" Classes="statusbar">
+      <TextBlock Text="{Binding StatusText}" FontSize="12" />
+    </Border>
+
+    <Grid ColumnDefinitions="320,4,*">
+      <!-- Sidebar: profiles, search and the flattened entity list -->
+      <DockPanel Grid.Column="0">
+        <StackPanel DockPanel.Dock="Top">
+          <TextBlock Classes="section" Text="PROFILES" />
+          <ListBox ItemsSource="{Binding Profiles}"
+                   SelectedItem="{Binding SelectedProfile}"
+                   MaxHeight="200" Margin="4,0">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ProfileItemViewModel">
+                <StackPanel>
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding KindLabel}" Classes="secondary" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Content="Connect" Command="{Binding ConnectCommand}"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                  Margin="12,8" />
+
+          <TextBlock Classes="section" Text="ENTITIES" />
+          <TextBox x:Name="SearchBox"
+                   Text="{Binding SearchText}"
+                   PlaceholderText="Search entities (Ctrl+K)"
+                   Margin="12,0,12,8" />
+        </StackPanel>
+
+        <!-- Virtualized flat list; subscriptions are indented rows, not nested TreeView items. -->
+        <ListBox ItemsSource="{Binding VisibleEntities}"
+                 SelectedItem="{Binding SelectedEntity}"
+                 Margin="4,0,4,4">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:EntityRowViewModel">
+              <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
+                <TextBlock Grid.Column="0" Text="{Binding Kind}" Classes="secondary" Width="88" />
+                <TextBlock Grid.Column="1" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="2" Text="{Binding Counts.Active, FallbackValue=''}" Classes="secondary" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
+
+      <!-- Content: entity properties and, later, messages -->
+      <Panel Grid.Column="2" Margin="24">
+        <TextBlock Text="Connect to a profile and pick an entity."
+                   IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNull}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary" />
+        <StackPanel IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="6">
+          <TextBlock Text="{Binding SelectedEntity.FullPath, FallbackValue=''}" FontSize="22" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding SelectedEntity.Kind, FallbackValue=''}" Classes="secondary" />
+          <TextBlock Text="Properties, messages and dead-letter tools arrive in milestones M2 and M3."
+                     Classes="secondary" Margin="0,16,0,0" />
+        </StackPanel>
+      </Panel>
+    </Grid>
+  </DockPanel>
+</Window>
