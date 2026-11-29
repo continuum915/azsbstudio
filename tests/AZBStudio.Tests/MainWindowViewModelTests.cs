@@ -1,66 +1,169 @@
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
-using AZBStudio.Core.Services;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.ViewModels;
+using AZBStudio.Tests.Fakes;
+using E = AZBStudio.Tests.Fakes.Entities;
 
 namespace AZBStudio.Tests;
 
-public class MainWindowViewModelTests
+public sealed class MainWindowViewModelTests : IDisposable
 {
-    private static MainWindowViewModel Create(params ConnectionProfile[] profiles) =>
-        new(new FakeProfileStore(profiles), new FakeConnectionService());
+    private readonly TempDir _dir = new();
+
+    private readonly FakeProfileStore _store = new(
+        new EmulatorProfile { Name = "Local" },
+        new AzureProfile { Name = "Prod", ReadOnly = true });
+
+    private readonly InMemorySecretStore _secrets = new();
+    private readonly FakeDialogService _dialogs = new();
+    private readonly FakeConnectionService _connections = new(E.Queue("orders"), E.Queue("billing"), E.Topic("order-events"));
+
+    private MainWindowViewModel Create() =>
+        new(_store, _secrets, _connections, _dialogs, new SqliteEntityCache(id => _dir.File($"{id:N}.db")));
+
+    public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task Loads_profiles_and_selects_the_first()
+    public async Task Loading_profiles_connects_to_the_first_and_lists_entities()
     {
-        var vm = Create(new EmulatorProfile { Name = "Local" }, new AzureProfile { Name = "Prod" });
+        var vm = Create();
 
         await vm.LoadProfilesCommand.ExecuteAsync(null);
 
         Assert.Equal(2, vm.Profiles.Count);
-        Assert.Equal("Local", vm.SelectedProfile?.Name);
-        Assert.True(vm.ConnectCommand.CanExecute(null));
-        Assert.False(vm.RefreshCommand.CanExecute(null));
+        Assert.Equal("Local", vm.ActiveProfile?.Name);
+        Assert.True(vm.IsEmulatorConnected);
+        Assert.False(vm.IsReadOnlyConnected);
+        Assert.Equal(3, vm.Browser.EntityCount);
+        Assert.NotNull(vm.LastSyncedAt);
+        Assert.True(vm.RefreshCommand.CanExecute(null));
     }
 
     [Fact]
-    public void Search_text_filters_visible_entities()
+    public async Task Switching_to_a_read_only_profile_shows_the_read_only_banner()
     {
         var vm = Create();
-        vm.SetEntities([EntityPath.Queue("orders"), EntityPath.Queue("billing"), EntityPath.TopicPath("order-events")]);
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
 
-        vm.SearchText = "order";
+        await vm.SelectProfileCommand.ExecuteAsync(vm.Profiles[1]);
 
-        Assert.Equal(["order-events", "orders"], vm.VisibleEntities.Select(e => e.FullPath));
+        Assert.True(vm.IsReadOnlyConnected);
+        Assert.False(vm.IsEmulatorConnected);
+        Assert.True(vm.Profiles[1].IsActive);
+        Assert.False(vm.Profiles[0].IsActive);
     }
 
     [Fact]
-    public void Selection_survives_a_filter_that_still_shows_it()
+    public async Task Connect_failure_shows_an_error_and_no_entities()
+    {
+        _connections.ConnectError = new InvalidOperationException("No secret saved for profile 'Local'.");
+        var vm = Create();
+
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+
+        Assert.Contains("No secret saved", vm.ErrorText, StringComparison.Ordinal);
+        Assert.False(vm.IsConnected);
+        Assert.Empty(vm.Browser.Rows);
+    }
+
+    [Fact]
+    public async Task Second_connect_shows_the_cache_before_syncing()
     {
         var vm = Create();
-        vm.SetEntities([EntityPath.Queue("orders"), EntityPath.Queue("billing")]);
-        vm.SelectedEntity = vm.VisibleEntities.Single(e => e.FullPath == "orders");
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _connections.Entities.All.Add(E.Queue("added-later"));
 
-        vm.SearchText = "ord";
-        Assert.Equal("orders", vm.SelectedEntity?.FullPath);
+        await vm.RetryCommand.ExecuteAsync(null);
 
-        vm.SearchText = "bill";
-        Assert.Null(vm.SelectedEntity);
+        Assert.Equal(4, vm.Browser.EntityCount);
+        Assert.True(vm.Browser.Find(Core.Entities.EntityPath.Queue("added-later"))!.IsNew);
+        Assert.False(vm.IsFromCache);
     }
 
-    private sealed class FakeProfileStore(IReadOnlyList<ConnectionProfile> profiles) : IProfileStore
+    [Fact]
+    public async Task Deleted_entity_stays_greyed_until_seen_then_leaves_the_tree()
     {
-        public Task<IReadOnlyList<ConnectionProfile>> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(profiles);
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _connections.Entities.All.RemoveAll(e => e.Path.Name == "billing");
 
-        public Task SaveAsync(IReadOnlyList<ConnectionProfile> profiles, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        await vm.RefreshCommand.ExecuteAsync(null);
+        var billing = vm.Browser.Rows.Single(r => r.Name == "billing");
+        Assert.True(billing.IsRemoved);
+
+        // It was on screen during that sync, so the next sync hides it.
+        await vm.RefreshCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(vm.Browser.Rows, r => r.Name == "billing");
+
+        vm.Browser.Filter = BrowserFilter.RecentlyRemoved;
+        Assert.Equal("billing", Assert.Single(vm.Browser.Rows).Name);
     }
 
-    private sealed class FakeConnectionService : IConnectionService
+    [Fact]
+    public async Task Selecting_a_row_opens_the_detail_on_the_routing_tab()
     {
-        public Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ConnectionTestResult.Ok("ok", TimeSpan.Zero));
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
 
-        public Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        vm.Browser.SelectedRow = vm.Browser.Rows.First(r => r.Name == "orders");
+
+        Assert.NotNull(vm.Detail);
+        Assert.True(vm.Detail!.IsRoutingTab);
+        Assert.Equal(["Routing & send", "Messages", "Dead-letter", "Settings"], vm.Detail.Tabs.Select(t => t.Label));
+    }
+
+    [Fact]
+    public async Task New_profile_is_saved_with_its_secret_and_selected()
+    {
+        _dialogs.OnEditProfile = editor =>
+        {
+            editor.IsAzure = true;
+            editor.Name = "contoso-dev";
+            editor.ConnectionString = "Endpoint=sb://contoso.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=abc";
+            editor.SaveCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+        var vm = Create();
+
+        await vm.NewProfileCommand.ExecuteAsync(null);
+
+        var saved = Assert.IsType<AzureProfile>(_store.Saved.Last());
+        Assert.Equal("contoso.servicebus.windows.net", saved.FullyQualifiedNamespace);
+        Assert.StartsWith("Endpoint=sb://contoso", await _secrets.GetAsync(saved.SecretKey, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal("contoso-dev", vm.ActiveProfile?.Name);
+    }
+
+    [Fact]
+    public async Task Cancelled_edit_changes_nothing()
+    {
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _dialogs.OnEditProfile = editor =>
+        {
+            editor.Name = "renamed";
+            editor.CancelCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.EditProfileCommand.ExecuteAsync(vm.Profiles[0]);
+
+        Assert.Equal("Local", _store.Saved[0].Name);
+    }
+
+    [Fact]
+    public async Task Deleting_a_profile_removes_it_and_its_secret_after_confirmation()
+    {
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        var prod = vm.Profiles[1];
+        await _secrets.SetAsync(prod.Profile.SecretKey, "cs", TestContext.Current.CancellationToken);
+
+        await vm.DeleteProfileCommand.ExecuteAsync(prod);
+
+        Assert.Single(_store.Saved);
+        Assert.Null(await _secrets.GetAsync(prod.Profile.SecretKey, TestContext.Current.CancellationToken));
+        Assert.Contains("Prod", _dialogs.Confirmations.Single(), StringComparison.Ordinal);
     }
 }

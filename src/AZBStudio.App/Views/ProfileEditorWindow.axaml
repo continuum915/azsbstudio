@@ -1,0 +1,100 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AZBStudio.Core.ViewModels"
+        x:Class="AZBStudio.App.Views.ProfileEditorWindow"
+        x:DataType="vm:ProfileEditorViewModel"
+        Title="{Binding Title}"
+        Width="560" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
+  </Window.KeyBindings>
+
+  <DockPanel Margin="20">
+    <!-- Footer -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="10" Margin="0,16,0,0">
+      <TextBlock Text="{Binding ValidationError}" Foreground="{DynamicResource Err}" Classes="small" TextWrapping="Wrap"
+                 IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <Border Classes="card" Padding="10,7" IsVisible="{Binding TestResult, Converter={x:Static ObjectConverters.IsNotNull}}"
+              Background="{DynamicResource Surface2}">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="✓" Foreground="{DynamicResource Ok}" FontWeight="Bold" IsVisible="{Binding TestSucceeded, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:True}}" />
+          <TextBlock Text="✕" Foreground="{DynamicResource Err}" FontWeight="Bold" IsVisible="{Binding TestSucceeded, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:False}}" />
+          <TextBlock Text="{Binding TestResult}" TextWrapping="Wrap" MaxWidth="480" Classes="small" />
+        </StackPanel>
+      </Border>
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button Grid.Column="0" Classes="btn" Content="Test connection" Command="{Binding TestConnectionCommand}" />
+        <Button Grid.Column="2" Classes="btn" Content="Cancel" Command="{Binding CancelCommand}" />
+        <Button Grid.Column="3" Classes="btn primary" Content="Save" Command="{Binding SaveCommand}" IsDefault="True" />
+      </Grid>
+    </StackPanel>
+
+    <StackPanel Spacing="14">
+      <TextBlock Text="{Binding Title}" Classes="h1" />
+
+      <StackPanel Orientation="Horizontal" Spacing="16" IsEnabled="{Binding IsNew}">
+        <RadioButton GroupName="Kind" Content="Local emulator" IsChecked="{Binding IsEmulator}" />
+        <RadioButton GroupName="Kind" Content="Azure namespace" IsChecked="{Binding IsAzure}" />
+      </StackPanel>
+
+      <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="12">
+        <TextBlock Text="Name" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Column="1" Text="{Binding Name}" PlaceholderText="e.g. Local emulator, contoso-prod" />
+        <TextBlock Grid.Row="1" Text="Badge colour" VerticalAlignment="Center" Classes="muted" />
+        <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{x:Static vm:ProfileEditorViewModel.BadgeColors}"
+                  SelectedItem="{Binding BadgeColor}" HorizontalAlignment="Stretch" />
+        <TextBlock Grid.Row="2" Text="Auto-refresh" VerticalAlignment="Center" Classes="muted" />
+        <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static vm:ProfileEditorViewModel.AutoRefreshOptions}"
+                  SelectedItem="{Binding AutoRefreshChoice}" HorizontalAlignment="Stretch" />
+      </Grid>
+
+      <!-- Emulator -->
+      <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="12"
+            IsVisible="{Binding IsEmulator}">
+        <TextBlock Text="Host" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Column="1" Text="{Binding Host}" />
+        <TextBlock Grid.Row="1" Text="Admin port" VerticalAlignment="Center" Classes="muted" />
+        <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ManagementPort}" Minimum="1" Maximum="65535" FormatString="0" HorizontalAlignment="Left" Width="160" />
+        <TextBlock Grid.Row="2" Text="SAS key name" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SasKeyName}" />
+        <TextBlock Grid.Row="3" Text="SAS key" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding SasKey}" PasswordChar="•" RevealPassword="False" />
+        <TextBlock Grid.Row="4" Text="Config.json path" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding ConfigJsonPath}" PlaceholderText="Optional; needed for Save to Config.json" />
+        <TextBlock Grid.Row="5" Text="Container name" VerticalAlignment="Center" Classes="muted" />
+        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding ContainerName}" PlaceholderText="Optional; needed for restart and reset" />
+      </Grid>
+
+      <!-- Azure -->
+      <StackPanel Spacing="10" IsVisible="{Binding IsAzure}">
+        <StackPanel Orientation="Horizontal" Spacing="16">
+          <RadioButton GroupName="Auth" Content="Connection string" IsChecked="{Binding UseConnectionString}" />
+          <RadioButton GroupName="Auth" Content="Entra ID sign-in" IsChecked="{Binding UseEntraId}" />
+        </StackPanel>
+        <Grid ColumnDefinitions="140,*" ColumnSpacing="12" IsVisible="{Binding UseConnectionString}">
+          <TextBlock Text="Connection string" VerticalAlignment="Center" Classes="muted" />
+          <TextBox Grid.Column="1" Text="{Binding ConnectionString}" PasswordChar="•"
+                   PlaceholderText="Endpoint=sb://…;SharedAccessKeyName=…;SharedAccessKey=…" />
+        </Grid>
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="12" IsVisible="{Binding UseEntraId}">
+          <TextBlock Text="Namespace" VerticalAlignment="Center" Classes="muted" />
+          <TextBox Grid.Column="1" Text="{Binding FullyQualifiedNamespace}" PlaceholderText="contoso.servicebus.windows.net" />
+          <TextBlock Grid.Row="1" Text="Sign in with" VerticalAlignment="Center" Classes="muted" />
+          <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="16">
+            <RadioButton GroupName="Cred" Content="Browser" IsChecked="{Binding !UseAzureCli}" />
+            <RadioButton GroupName="Cred" Content="Azure CLI" IsChecked="{Binding UseAzureCli}" />
+          </StackPanel>
+          <TextBlock Grid.Row="2" Text="Tenant ID" VerticalAlignment="Center" Classes="muted" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TenantId}" PlaceholderText="Optional" />
+        </Grid>
+        <CheckBox IsChecked="{Binding ReadOnly}">
+          <TextBlock Text="Read-only: block send, purge, edit, delete and recreate (use for production)" TextWrapping="Wrap" />
+        </CheckBox>
+      </StackPanel>
+
+      <TextBlock Classes="muted small" TextWrapping="Wrap"
+                 Text="Keys and connection strings are stored in your operating system's secret store, never in the profile file." />
+    </StackPanel>
+  </DockPanel>
+</Window>

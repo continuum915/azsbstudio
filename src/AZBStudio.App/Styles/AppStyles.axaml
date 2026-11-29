@@ -1,21 +1,294 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource Bg}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="TextBlock.small">
+    <Setter Property="FontSize" Value="11.5" />
+  </Style>
+  <Style Selector="TextBlock.mono">
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
   <Style Selector="TextBlock.section">
     <Setter Property="FontSize" Value="11" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="Opacity" Value="0.7" />
-    <Setter Property="Margin" Value="12,12,12,4" />
+    <Setter Property="LetterSpacing" Value="0.6" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
-  <Style Selector="TextBlock.secondary">
+  <Style Selector="TextBlock.h1">
+    <Setter Property="FontSize" Value="20" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Buttons -->
+  <Style Selector="Button.btn">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Button.btn:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    <Setter Property="Opacity" Value="0.92" />
+  </Style>
+  <Style Selector="Button.ghost">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.danger">
+    <Setter Property="Foreground" Value="{DynamicResource Err}" />
+  </Style>
+  <Style Selector="Button.sm">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="8,0" />
     <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Text inputs -->
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="MinHeight" Value="32" />
+  </Style>
+
+  <!-- Kind badge: Q, T, S, R with colour and letter -->
+  <Style Selector="Border.kb">
+    <Setter Property="Width" Value="17" />
+    <Setter Property="Height" Value="17" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Border.kb > TextBlock">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.k-queue"><Setter Property="Background" Value="{DynamicResource QueueBg}" /></Style>
+  <Style Selector="Border.k-queue > TextBlock"><Setter Property="Foreground" Value="{DynamicResource QueueFg}" /></Style>
+  <Style Selector="Border.k-topic"><Setter Property="Background" Value="{DynamicResource TopicBg}" /></Style>
+  <Style Selector="Border.k-topic > TextBlock"><Setter Property="Foreground" Value="{DynamicResource TopicFg}" /></Style>
+  <Style Selector="Border.k-sub"><Setter Property="Background" Value="{DynamicResource SubBg}" /></Style>
+  <Style Selector="Border.k-sub > TextBlock"><Setter Property="Foreground" Value="{DynamicResource SubFg}" /></Style>
+  <Style Selector="Border.k-rule"><Setter Property="Background" Value="{DynamicResource RuleBg}" /></Style>
+  <Style Selector="Border.k-rule > TextBlock"><Setter Property="Foreground" Value="{DynamicResource RuleFg}" /></Style>
+
+  <!-- Tags on sidebar rows -->
+  <Style Selector="Border.tag">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="5,0" />
+    <Setter Property="Height" Value="17" />
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <Style Selector="Border.tag > TextBlock">
+    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+
+  <!-- Banners -->
+  <Style Selector="Border.banner">
+    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.banner.emu"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
+  <Style Selector="Border.banner.ro"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.banner.ro TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="Medium" /></Style>
+  <Style Selector="Border.banner.warn"><Setter Property="Background" Value="{DynamicResource WarnSoft}" /></Style>
+  <Style Selector="Border.banner.warn TextBlock"><Setter Property="Foreground" Value="{DynamicResource Warn}" /></Style>
+  <Style Selector="Border.banner.error"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.banner.error TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /></Style>
+
+  <!-- Cards -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+
+  <!-- Sidebar list rows -->
+  <Style Selector="ListBox.tree">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="6,2,6,8" />
+  </Style>
+  <Style Selector="ListBox.tree ListBoxItem">
+    <Setter Property="Padding" Value="6,0" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="ListBox.tree ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Sel}" />
+  </Style>
+  <Style Selector="ListBox.tree ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <!-- Tag variants -->
+  <Style Selector="Border.tag.rule"><Setter Property="Background" Value="{DynamicResource RuleBg}" /></Style>
+  <Style Selector="Border.tag.rule > TextBlock"><Setter Property="Foreground" Value="{DynamicResource RuleFg}" /></Style>
+  <Style Selector="Border.tag.fwd"><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></Style>
+  <Style Selector="Border.tag.fwd > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="Border.tag.new"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
+  <Style Selector="Border.tag.new > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.del"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.del > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+
+  <!-- Counts -->
+  <Style Selector="TextBlock.cnt">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontFeatures" Value="+tnum" />
+  </Style>
+  <Style Selector="TextBlock.cnt.bad, TextBlock.bad">
+    <Setter Property="Foreground" Value="{DynamicResource Err}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Removed rows: struck through and dimmed -->
+  <Style Selector="StackPanel.removed">
     <Setter Property="Opacity" Value="0.6" />
   </Style>
-  <Style Selector="Border.statusbar">
-    <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
-    <Setter Property="Padding" Value="12,4" />
+  <Style Selector="StackPanel.removed TextBlock.tname">
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
-  <!-- Entities removed from the namespace stay greyed out until seen. -->
-  <Style Selector="ListBoxItem.removed">
-    <Setter Property="Opacity" Value="0.45" />
+
+  <!-- Tree chevron -->
+  <Style Selector="Button.chev">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Width" Value="22" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- Filter chips -->
+  <Style Selector="ListBox.chips">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem">
+    <Setter Property="Padding" Value="9,2" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+    <Setter Property="Foreground" Value="{DynamicResource Surface}" />
+  </Style>
+
+  <!-- Entity tabs -->
+  <Style Selector="TabStrip.tabs TabStripItem">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="MinHeight" Value="36" />
+  </Style>
+
+  <!-- Routing -->
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="2,1" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <Style Selector="Button.link TextBlock.lname">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="Button.link.missing TextBlock.lname">
+    <Setter Property="Foreground" Value="{DynamicResource Err}" />
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+  </Style>
+  <Style Selector="Border.tag.ok"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
+  <Style Selector="Border.tag.ok > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.no"><Setter Property="Background" Value="{DynamicResource Surface2}" /></Style>
+  <Style Selector="Border.tag.no > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Muted}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.unk, Border.tag.warn"><Setter Property="Background" Value="{DynamicResource WarnSoft}" /></Style>
+  <Style Selector="Border.tag.unk > TextBlock, Border.tag.warn > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Warn}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.err"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.err > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.route.nomatch">
+    <Setter Property="Opacity" Value="0.62" />
+  </Style>
+  <Style Selector="Border.route.match">
+    <Setter Property="BorderBrush" Value="{DynamicResource Ok}" />
+  </Style>
+  <Style Selector="Border.landing">
+    <Setter Property="Background" Value="{DynamicResource OkSoft}" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="4,2,10,2" />
+  </Style>
+  <Style Selector="Border.landing.lost">
+    <Setter Property="Background" Value="{DynamicResource ErrSoft}" />
+  </Style>
+  <Style Selector="Border.problem-badge">
+    <Setter Property="Background" Value="{DynamicResource Err}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="5,0" />
+    <Setter Property="MinWidth" Value="16" />
+  </Style>
+  <Style Selector="Border.problem-badge > TextBlock">
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBlock.warn-glyph">
+    <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="Button.btn:disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="ListBox.msgs ListBoxItem">
+    <Setter Property="Padding" Value="12,4" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="ListBox.msgs ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Sel}" />
+  </Style>
+  <Style Selector="ToggleButton.seg">
+    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="26" />
   </Style>
 </Styles>

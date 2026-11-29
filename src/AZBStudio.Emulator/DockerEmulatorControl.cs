@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using Azure.Messaging.ServiceBus.Administration;
 
@@ -52,13 +53,46 @@ public sealed class DockerEmulatorControl(ISecretStore secrets) : IEmulatorContr
         await RunDockerAsync(["restart", profile.ContainerName], cancellationToken).ConfigureAwait(false);
     }
 
-    // TODO(M4): map cached entities into EmulatorConfig and write it with EmulatorConfigFile.
-    public Task SaveToConfigAsync(EmulatorProfile profile, IReadOnlyCollection<EntityDescriptor> entities, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Save to Config.json lands in milestone M4.");
+    /// <summary>
+    /// Writes the entities to Config.json. The first save keeps the original file as
+    /// Config.json.baseline, which <see cref="ResetAsync"/> restores.
+    /// </summary>
+    public async Task SaveToConfigAsync(EmulatorProfile profile, IReadOnlyCollection<EntityDescriptor> entities, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var path = RequireConfigPath(profile);
+        var config = File.Exists(path)
+            ? await EmulatorConfigFile.ReadAsync(path, cancellationToken).ConfigureAwait(false)
+            : new EmulatorConfig();
+        var baseline = BaselinePath(path);
+        if (File.Exists(path) && !File.Exists(baseline))
+        {
+            File.Copy(path, baseline);
+        }
 
-    // TODO(M4): restore the saved baseline Config.json, then restart.
-    public Task ResetAsync(EmulatorProfile profile, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Emulator reset lands in milestone M4.");
+        EmulatorConfigMapper.Apply(config, entities);
+        await EmulatorConfigFile.WriteAsync(path, config, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Restores Config.json from the baseline (when there is one) and restarts the container.</summary>
+    public async Task ResetAsync(EmulatorProfile profile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.ConfigJsonPath is { Length: > 0 } path && File.Exists(BaselinePath(path)))
+        {
+            File.Copy(path, path + ".bak", overwrite: true);
+            File.Copy(BaselinePath(path), path, overwrite: true);
+        }
+
+        await RestartAsync(profile, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static string BaselinePath(string configPath) => configPath + ".baseline";
+
+    private static string RequireConfigPath(EmulatorProfile profile) =>
+        string.IsNullOrWhiteSpace(profile.ConfigJsonPath)
+            ? throw new InvalidOperationException($"Set the Config.json path in the '{profile.Name}' profile first (Edit profile).")
+            : profile.ConfigJsonPath;
 
     private static async Task RunDockerAsync(IEnumerable<string> arguments, CancellationToken cancellationToken)
     {

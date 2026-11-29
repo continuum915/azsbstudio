@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Services;
@@ -13,6 +14,8 @@ namespace AZBStudio.ServiceBus;
 /// </summary>
 public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessageService
 {
+    private readonly ConcurrentDictionary<string, (ReceiverLease Lease, ServiceBusReceivedMessage Message)> _locked = new(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(
         EntityPath path,
         Core.Messaging.SubQueue subQueue,
@@ -28,18 +31,88 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         }
     }
 
-    // TODO(M3): keep peek-locked receivers alive until settled, so lock tokens stay valid.
-    public Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(
+    public async Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(
         EntityPath path,
         Core.Messaging.SubQueue subQueue,
         Core.Messaging.ReceiveMode mode,
         int maxMessages,
         TimeSpan maxWait,
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Receive lands in milestone M3.");
+        CancellationToken cancellationToken = default)
+    {
+        if (mode == Core.Messaging.ReceiveMode.ReceiveAndDelete)
+        {
+            var deleting = CreateReceiver(path, subQueue, SdkReceiveMode.ReceiveAndDelete);
+            await using (deleting.ConfigureAwait(false))
+            {
+                var taken = await deleting.ReceiveMessagesAsync(maxMessages, maxWait, cancellationToken).ConfigureAwait(false);
+                return taken.Select(ToView).ToList();
+            }
+        }
 
-    public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Settle lands in milestone M3.");
+        // Peek-locked messages must be settled on the receiver that locked them, so the receiver
+        // stays open until every message it returned is settled or the service is disposed.
+        var receiver = CreateReceiver(path, subQueue, SdkReceiveMode.PeekLock);
+        IReadOnlyList<ServiceBusReceivedMessage> messages;
+        try
+        {
+            messages = await receiver.ReceiveMessagesAsync(maxMessages, maxWait, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await receiver.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        if (messages.Count == 0)
+        {
+            await receiver.DisposeAsync().ConfigureAwait(false);
+            return [];
+        }
+
+        var lease = new ReceiverLease(receiver, messages.Count);
+        foreach (var m in messages)
+        {
+            _locked[m.LockToken] = (lease, m);
+        }
+
+        return messages.Select(m => ToView(m) with { LockToken = m.LockToken }).ToList();
+    }
+
+    public async Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.LockToken is null || !_locked.TryRemove(message.LockToken, out var entry))
+        {
+            throw new InvalidOperationException("This message isn't locked by AZBStudio any more. Receive it again to settle it.");
+        }
+
+        var (lease, received) = entry;
+        try
+        {
+            switch (action)
+            {
+                case SettleAction.Complete:
+                    await lease.Receiver.CompleteMessageAsync(received, cancellationToken).ConfigureAwait(false);
+                    break;
+                case SettleAction.Abandon:
+                    await lease.Receiver.AbandonMessageAsync(received, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    break;
+                case SettleAction.DeadLetter:
+                    await lease.Receiver.DeadLetterMessageAsync(received, "ManualDeadLetter", "Dead-lettered from AZBStudio", cancellationToken).ConfigureAwait(false);
+                    break;
+                case SettleAction.Defer:
+                    await lease.Receiver.DeferMessageAsync(received, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    break;
+            }
+        }
+        finally
+        {
+            if (lease.Release())
+            {
+                await lease.Receiver.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
 
     public async Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default)
     {
@@ -62,14 +135,113 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         }
     }
 
-    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Resubmit lands in milestone M3.");
+    /// <summary>
+    /// Finds the given dead-lettered messages, sends a clean copy of each to the entity they came from
+    /// (a subscription's copy goes to its topic, so every matching subscription receives it), then
+    /// completes the dead-lettered original. Messages it doesn't select are abandoned straight away.
+    /// </summary>
+    public async Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequenceNumbers);
+        var wanted = sequenceNumbers.ToHashSet();
+        if (wanted.Count == 0)
+        {
+            return 0;
+        }
 
-    // TODO(M3): try batch delete (PurgeMessagesAsync) first, fall back to receive-and-delete loops.
-    public Task<long> PurgeAsync(EntityPath path, Core.Messaging.SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Purge lands in milestone M3.");
+        var target = path.Kind == EntityKind.Subscription ? path.Topic! : path.Name;
+        var receiver = CreateReceiver(path, Core.Messaging.SubQueue.DeadLetter, SdkReceiveMode.PeekLock);
+        var sender = client.CreateSender(target);
+        await using (receiver.ConfigureAwait(false))
+        await using (sender.ConfigureAwait(false))
+        {
+            var done = 0;
+            var emptyRounds = 0;
+            while (wanted.Count > 0 && emptyRounds < 2)
+            {
+                var batch = await receiver.ReceiveMessagesAsync(100, TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                if (batch.Count == 0)
+                {
+                    emptyRounds++;
+                    continue;
+                }
 
-    public ValueTask DisposeAsync() => client.DisposeAsync();
+                var progressed = false;
+                foreach (var m in batch)
+                {
+                    if (wanted.Remove(m.SequenceNumber))
+                    {
+                        await sender.SendMessageAsync(CloneForResubmit(m), cancellationToken).ConfigureAwait(false);
+                        await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
+                        done++;
+                        progressed = true;
+                    }
+                    else
+                    {
+                        await receiver.AbandonMessageAsync(m, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                // Abandoned messages come straight back, so a batch with no hits means the rest are gone.
+                emptyRounds = progressed ? 0 : emptyRounds + 1;
+            }
+
+            return done;
+        }
+    }
+
+    /// <summary>
+    /// Deletes everything in the entity or sub-queue with receive-and-delete in batches of 500,
+    /// reporting the running count. (Server-side batch delete isn't public in the SDK yet.)
+    /// </summary>
+    public async Task<long> PurgeAsync(EntityPath path, Core.Messaging.SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+    {
+        long total = 0;
+        var receiver = CreateReceiver(path, subQueue, SdkReceiveMode.ReceiveAndDelete);
+        await using (receiver.ConfigureAwait(false))
+        {
+            var emptyRounds = 0;
+            while (emptyRounds < 2)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var deleted = (await receiver.ReceiveMessagesAsync(500, TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false)).Count;
+                emptyRounds = deleted == 0 ? emptyRounds + 1 : 0;
+                total += deleted;
+                progress?.Report(total);
+            }
+        }
+
+        return total;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var lease in _locked.Values.Select(v => v.Lease).Distinct())
+        {
+            await lease.Receiver.DisposeAsync().ConfigureAwait(false);
+        }
+
+        _locked.Clear();
+        await client.DisposeAsync().ConfigureAwait(false);
+    }
+
+    internal static ServiceBusMessage CloneForResubmit(ServiceBusReceivedMessage received)
+    {
+        var copy = new ServiceBusMessage(received);
+        copy.ApplicationProperties.Remove("DeadLetterReason");
+        copy.ApplicationProperties.Remove("DeadLetterErrorDescription");
+        return copy;
+    }
+
+    private sealed class ReceiverLease(ServiceBusReceiver receiver, int count)
+    {
+        private int _remaining = count;
+
+        public ServiceBusReceiver Receiver { get; } = receiver;
+
+        /// <summary>Returns true when the last outstanding message was settled.</summary>
+        public bool Release() => Interlocked.Decrement(ref _remaining) == 0;
+    }
 
     private ServiceBusReceiver CreateReceiver(EntityPath path, Core.Messaging.SubQueue subQueue, SdkReceiveMode mode)
     {

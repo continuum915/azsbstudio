@@ -1,0 +1,152 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:views="using:AZBStudio.App.Views"
+             x:Class="AZBStudio.App.Views.EntityDetailView"
+             x:DataType="vm:EntityDetailViewModel">
+  <DockPanel>
+    <!-- Header: crumbs, title, stats, tabs -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
+            BorderThickness="0,0,0,1" Padding="20,14,20,0">
+      <StackPanel Spacing="8">
+        <ItemsControl ItemsSource="{Binding Crumbs}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:Crumb">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding Label}" Classes="muted small" />
+                <TextBlock Text="/" Classes="muted small" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Border Classes="kb" Classes.k-queue="{Binding Row.IsQueue}" Classes.k-topic="{Binding Row.IsTopic}"
+                  Classes.k-sub="{Binding Row.IsSubscription}" VerticalAlignment="Center">
+            <TextBlock Text="{Binding Row.KindLetter}" />
+          </Border>
+          <TextBlock Text="{Binding Title}" Classes="h1" VerticalAlignment="Center" />
+          <Border Classes="tag del" IsVisible="{Binding Row.IsRemoved}" VerticalAlignment="Center"><TextBlock Text="deleted" /></Border>
+          <Border Classes="tag fwd" IsVisible="{Binding Row.HasForward}" VerticalAlignment="Center"><TextBlock Text="{Binding Row.ForwardTag}" /></Border>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="btn sm" Content="Edit…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditEntityCommand}"
+                  ToolTip.Tip="Change settings, forwarding and rules" />
+          <Button Classes="btn sm danger" Content="Delete…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DeleteEntityCommand}" />
+          <Button Classes="btn sm" Content="Recreate" IsVisible="{Binding Row.IsRemoved}"
+                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RecreateCommand}" CommandParameter="{Binding Row}" />
+        </StackPanel>
+        </Grid>
+        <WrapPanel ItemSpacing="22" IsVisible="{Binding HasStats}">
+          <StackPanel>
+            <TextBlock Text="{Binding Row.Counts.Active, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="Active" Classes="muted small" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding Row.Counts.DeadLetter, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold"
+                       Classes.bad="{Binding Row.HasDeadLetters}" />
+            <TextBlock Text="Dead-letter" Classes="muted small" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding Row.Counts.Scheduled, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="Scheduled" Classes="muted small" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding Row.Counts.TransferDeadLetter, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="Transfer DLQ" Classes="muted small" />
+          </StackPanel>
+          <Button Classes="btn ghost sm" Content="↻" ToolTip.Tip="Refresh counts" Command="{Binding RefreshStatsCommand}" VerticalAlignment="Center" />
+        </WrapPanel>
+        <TextBlock Text="{Binding StatsError}" Foreground="{DynamicResource Err}" Classes="small"
+                   IsVisible="{Binding StatsError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TabStrip Classes="tabs" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}">
+          <TabStrip.ItemTemplate>
+            <DataTemplate x:DataType="vm:TabItem">
+              <TextBlock Text="{Binding Label}" />
+            </DataTemplate>
+          </TabStrip.ItemTemplate>
+        </TabStrip>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer>
+      <StackPanel Margin="20,16,20,28" Spacing="14">
+        <!-- Routing & send -->
+        <Panel IsVisible="{Binding IsRoutingTab}">
+          <Panel IsVisible="{Binding HasRouting}"><views:RoutingView DataContext="{Binding Routing}" /></Panel>
+          <Border Classes="card" Padding="14,12" IsVisible="{Binding !HasRouting}">
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no routing. Its last-known settings are on the Settings tab." />
+          </Border>
+        </Panel>
+
+        <!-- Messages / Dead-letter -->
+        <Panel IsVisible="{Binding IsMessagesTab}">
+          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding Messages}" /></Panel>
+        </Panel>
+        <Panel IsVisible="{Binding IsDeadLetterTab}">
+          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding DeadLetters}" /></Panel>
+        </Panel>
+        <Border Classes="card" Padding="14,12">
+          <Border.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="!HasMessages" />
+              <Binding Path="IsMessagesOrDeadLetterTab" />
+            </MultiBinding>
+          </Border.IsVisible>
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
+        </Border>
+
+        <!-- Rules -->
+        <StackPanel Spacing="10" IsVisible="{Binding IsRulesTab}">
+          <TextBlock Classes="muted" Text="This subscription has no rules, so it receives no messages."
+                     IsVisible="{Binding !Rules.Count}" />
+          <ItemsControl ItemsSource="{Binding Rules}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RuleRow">
+                <Border Classes="card">
+                  <StackPanel>
+                    <Border BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="14,10">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Classes="kb k-rule"><TextBlock Text="R" /></Border>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Classes="tag rule" VerticalAlignment="Center"><TextBlock Text="{Binding KindLabel}" /></Border>
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Margin="14,10" Spacing="6">
+                      <TextBlock Text="Filter" Classes="muted small" />
+                      <SelectableTextBlock Text="{Binding Filter}" Classes="mono" TextWrapping="Wrap" />
+                      <TextBlock Text="Action" Classes="muted small" IsVisible="{Binding HasAction}" />
+                      <SelectableTextBlock Text="{Binding Action}" Classes="mono" TextWrapping="Wrap" IsVisible="{Binding HasAction}" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+        <!-- Settings -->
+        <Border Classes="card" Padding="14,4" IsVisible="{Binding IsSettingsTab}">
+          <ItemsControl ItemsSource="{Binding Settings}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SettingRow">
+                <Border BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="0,7">
+                  <Grid ColumnDefinitions="220,*">
+                    <TextBlock Text="{Binding Label}" Classes="muted" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

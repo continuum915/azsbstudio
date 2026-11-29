@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace AZBStudio.Core.Profiles;
+namespace AZBStudio.Core.Secrets;
 
 /// <summary>
 /// Development and test stand-in for the OS secret store. Secrets are lost when the app exits.

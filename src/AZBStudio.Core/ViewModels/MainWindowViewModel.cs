@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
-using AZBStudio.Core.Search;
+using AZBStudio.Core.Routing;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,49 +11,215 @@ using CommunityToolkit.Mvvm.Input;
 namespace AZBStudio.Core.ViewModels;
 
 /// <summary>
-/// Shell view model: profile list, entity list with search, selected entity and status bar.
+/// Shell view model: profile switcher, entity list with search, selected entity, banners and status bar.
 /// </summary>
 public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 {
     private readonly IProfileStore _profileStore;
+    private readonly ISecretStore _secrets;
     private readonly IConnectionService _connectionService;
-    private readonly EntityIndex _index = new();
-    private readonly Dictionary<EntityPath, EntityRowViewModel> _rows = [];
+    private readonly IDialogService _dialogs;
+    private readonly IEmulatorControl? _emulator;
+    private readonly IEntityCache _cache;
+    private readonly EntitySyncService _sync;
     private IProfileConnection? _connection;
+    private RuntimeCountsLoader? _counts;
+    private CancellationTokenSource? _backgroundCts;
+    private int _syncGeneration;
 
-    public MainWindowViewModel(IProfileStore profileStore, IConnectionService connectionService)
+    public MainWindowViewModel(
+        IProfileStore profileStore,
+        ISecretStore secrets,
+        IConnectionService connectionService,
+        IDialogService dialogs,
+        IEntityCache cache,
+        SecretStoreStatus? secretStatus = null,
+        IEmulatorControl? emulator = null)
     {
         _profileStore = profileStore;
+        _secrets = secrets;
         _connectionService = connectionService;
+        _dialogs = dialogs;
+        _cache = cache;
+        _emulator = emulator;
+        _sync = new EntitySyncService(cache, TimeProvider.System);
+        SecretWarning = secretStatus?.Warning;
+        Browser.EntitiesLoaded += (_, _) => RebuildRouting();
+        Browser.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EntityBrowserViewModel.SelectedRow))
+            {
+                OnSelectedRowChanged();
+            }
+            else if (e.PropertyName is nameof(EntityBrowserViewModel.EntityCount) or nameof(EntityBrowserViewModel.RemovedCount))
+            {
+                OnPropertyChanged(nameof(StatusEntityText));
+            }
+        };
     }
+
+    /// <summary>The sidebar.</summary>
+    public EntityBrowserViewModel Browser { get; } = new();
+
+    /// <summary>The selected entity's main pane, or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
+    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand))]
+    public partial EntityDetailViewModel? Detail { get; set; }
+
+    public bool HasSelection => Detail is not null;
+
+    /// <summary>The namespace's routing, rebuilt from the entity list on every load.</summary>
+    public RoutingGraph Routing { get; private set; } = new([]);
+
+    /// <summary>The routing map page; open instead of an entity when set.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRoutingMapOpen), nameof(ShowEmptyState), nameof(ShowDetail))]
+    public partial RoutingMapViewModel? RoutingMap { get; set; }
+
+    public bool IsRoutingMapOpen => RoutingMap is not null;
+
+    public bool ShowDetail => Detail is not null && RoutingMap is null;
+
+    public bool ShowEmptyState => Detail is null && RoutingMap is null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRoutingProblems), nameof(RoutingProblemsText))]
+    public partial int RoutingProblemCount { get; set; }
+
+    public bool HasRoutingProblems => RoutingProblemCount > 0;
+
+    public string RoutingProblemsText => RoutingProblemCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
+
+    /// <summary>Opens the routing map (problems first).</summary>
+    [RelayCommand]
+    private void OpenRoutingMap()
+    {
+        Browser.SelectedRow = null;
+        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+        RoutingProblemCount = RoutingMap.Problems.Count;
+    }
+
+    [RelayCommand]
+    private void CloseRoutingMap() => RoutingMap = null;
+
+    /// <summary>Opens an entity from a routing link: selects it in the sidebar.</summary>
+    public void Navigate(EntityPath path)
+    {
+        RoutingMap = null;
+        if (!Browser.Reveal(path))
+        {
+            StatusMessage = $"{path} isn't in this namespace.";
+        }
+    }
+
+    [ObservableProperty]
+    public partial string? StatusMessage { get; set; }
+
+    private IEnumerable<EntityDescriptor> LiveDescriptors() =>
+        Browser.AllRows.Where(r => !r.IsRemoved).Select(r => r.Entity.Descriptor);
+
+    private EntityRuntimeCounts? CountsFor(EntityPath path) => Browser.Find(path)?.Counts;
+
+    private void RebuildRouting()
+    {
+        Routing = new RoutingGraph(LiveDescriptors());
+        var problems = Routing.Problems(CountsFor);
+        var byEntity = problems.GroupBy(p => p.Entity).ToDictionary(g => g.Key, g => string.Join("\n", g.Select(p => p.Message)));
+        foreach (var row in Browser.AllRows)
+        {
+            row.ProblemText = byEntity.GetValueOrDefault(row.Path);
+        }
+
+        RoutingProblemCount = problems.Count;
+        if (RoutingMap is not null)
+        {
+            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+        }
+    }
+
+    /// <summary>Set by the window; background count refresh pauses while the window is not focused.</summary>
+    public bool IsWindowActive { get; set; } = true;
+
+    /// <summary>Wired by the view: which rows are realized on screen.</summary>
+    public void RowShown(EntityRowViewModel row) => _counts?.RowShown(row);
+
+    public void RowHidden(EntityRowViewModel row) => _counts?.RowHidden(row);
 
     public ObservableCollection<ProfileItemViewModel> Profiles { get; } = [];
 
-    /// <summary>The filtered, flattened entity list bound to the virtualized list.</summary>
-    public ObservableCollection<EntityRowViewModel> VisibleEntities { get; } = [];
+    /// <summary>Shown when the OS has no secret store and keys only live for this session.</summary>
+    public string? SecretWarning { get; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConnectCommand))]
-    public partial ProfileItemViewModel? SelectedProfile { get; set; }
+    [NotifyPropertyChangedFor(nameof(ActiveProfileName), nameof(ActiveProfileDot), nameof(ActiveProfileKind), nameof(WindowTitle))]
+    public partial ProfileItemViewModel? ActiveProfile { get; set; }
 
     [ObservableProperty]
-    public partial EntityRowViewModel? SelectedEntity { get; set; }
-
-    [ObservableProperty]
-    public partial string SearchText { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    public partial string StatusText { get; set; } = "Not connected";
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
+        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand))]
+    [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
-    public string WindowTitle => ConnectedProfile is null ? "AZBStudio" : $"AZBStudio · {ConnectedProfile.Name}";
+    [ObservableProperty]
+    public partial bool IsProfileMenuOpen { get; set; }
 
-    partial void OnSearchTextChanged(string value) => ApplyFilter();
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SyncText), nameof(SidebarFootText))]
+    public partial bool IsSyncing { get; set; }
 
-    partial void OnConnectedProfileChanged(ConnectionProfile? value) => OnPropertyChanged(nameof(WindowTitle));
+    /// <summary>True while the list shows cached data that the first sync hasn't confirmed yet.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SidebarFootText))]
+    public partial bool IsFromCache { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SyncText), nameof(StatusSyncText))]
+    public partial DateTimeOffset? LastSyncedAt { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    public partial string? ErrorText { get; set; }
+
+    public bool HasError => ErrorText is not null;
+
+    public string ActiveProfileName => ActiveProfile?.Name ?? "No profile";
+
+    public string ActiveProfileDot => ActiveProfile?.DotColor ?? "#8A93A3";
+
+    public string ActiveProfileKind => ActiveProfile?.KindLabel ?? string.Empty;
+
+    public bool IsConnected => ConnectedProfile is not null;
+
+    public bool IsEmulatorConnected => ConnectedProfile is EmulatorProfile;
+
+    public bool IsReadOnlyConnected => ConnectedProfile?.IsReadOnly == true;
+
+    public string WindowTitle => ActiveProfile is null ? "AZBStudio" : $"{ActiveProfile.Name} · AZBStudio";
+
+    public string SyncText => IsSyncing
+        ? "Syncing…"
+        : LastSyncedAt is { } at ? $"Synced {at.ToLocalTime():HH:mm}" : "Not synced";
+
+    public string StatusProfileText => ConnectedProfile is null ? "Not connected" : ConnectedProfile.Name;
+
+    public string StatusEntityText => Browser.RemovedCount > 0
+        ? $"{Browser.EntityCount:N0} entities · {Browser.RemovedCount} removed"
+        : $"{Browser.EntityCount:N0} entities";
+
+    public string SidebarFootText => IsFromCache
+        ? $"From cache · {Browser.EntityCount:N0} entities · {(IsSyncing ? "syncing…" : "not synced")}"
+        : IsSyncing ? "Syncing…" : $"{Browser.EntityCount:N0} entities · {SyncText}";
+
+    public string StatusSyncText => LastSyncedAt is { } at ? $"Last sync {at.ToLocalTime():HH:mm:ss}" : "Never synced";
+
+    public string StatusRefreshText => ConnectedProfile?.AutoRefresh switch
+    {
+        null or AutoRefreshInterval.Off => "Auto-refresh off",
+        AutoRefreshInterval.OneMinute => "Auto-refresh 1 min",
+        var interval => $"Auto-refresh {(int)interval} min",
+    };
 
     [RelayCommand]
     private async Task LoadProfilesAsync(CancellationToken cancellationToken)
@@ -63,100 +231,597 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             Profiles.Add(new ProfileItemViewModel(profile));
         }
 
-        SelectedProfile ??= Profiles.FirstOrDefault();
+        if (ActiveProfile is null && Profiles.Count > 0)
+        {
+            await SelectProfileAsync(Profiles[0], cancellationToken).ConfigureAwait(true);
+        }
     }
 
-    private bool CanConnect() => SelectedProfile is not null;
+    [RelayCommand]
+    private void ToggleProfileMenu() => IsProfileMenuOpen = !IsProfileMenuOpen;
 
-    [RelayCommand(CanExecute = nameof(CanConnect))]
-    private async Task ConnectAsync(CancellationToken cancellationToken)
+    /// <summary>Switches to a profile and connects to it.</summary>
+    [RelayCommand]
+    private async Task SelectProfileAsync(ProfileItemViewModel? profile, CancellationToken cancellationToken)
     {
-        if (SelectedProfile is null)
+        IsProfileMenuOpen = false;
+        if (profile is null)
         {
             return;
+        }
+
+        foreach (var p in Profiles)
+        {
+            p.IsActive = ReferenceEquals(p, profile);
+        }
+
+        ActiveProfile = profile;
+        await ConnectAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    private async Task NewProfileAsync()
+    {
+        IsProfileMenuOpen = false;
+        var editor = new ProfileEditorViewModel(_connectionService);
+        await _dialogs.EditProfileAsync(editor).ConfigureAwait(true);
+        if (editor.Saved)
+        {
+            var item = await SaveProfileAsync(editor).ConfigureAwait(true);
+            await SelectProfileAsync(item, CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task EditProfileAsync(ProfileItemViewModel? profile)
+    {
+        IsProfileMenuOpen = false;
+        if (profile is null)
+        {
+            return;
+        }
+
+        var secret = await _secrets.GetAsync(profile.Profile.SecretKey).ConfigureAwait(true);
+        var editor = new ProfileEditorViewModel(_connectionService, profile.Profile, secret);
+        await _dialogs.EditProfileAsync(editor).ConfigureAwait(true);
+        if (!editor.Saved)
+        {
+            return;
+        }
+
+        var item = await SaveProfileAsync(editor).ConfigureAwait(true);
+        if (ReferenceEquals(ActiveProfile, profile) || ActiveProfile?.Profile.Id == item.Profile.Id)
+        {
+            await SelectProfileAsync(item, CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteProfileAsync(ProfileItemViewModel? profile)
+    {
+        IsProfileMenuOpen = false;
+        if (profile is null)
+        {
+            return;
+        }
+
+        var confirmed = await _dialogs.ConfirmAsync(
+            "Delete profile",
+            $"Delete the profile \"{profile.Name}\" and its saved key? Nothing in the namespace changes.",
+            "Delete profile").ConfigureAwait(true);
+        if (!confirmed)
+        {
+            return;
+        }
+
+        Profiles.Remove(profile);
+        await _profileStore.SaveAsync(Profiles.Select(p => p.Profile).ToList()).ConfigureAwait(true);
+        await _secrets.DeleteAsync(profile.Profile.SecretKey).ConfigureAwait(true);
+
+        if (ReferenceEquals(ActiveProfile, profile))
+        {
+            await DisconnectAsync().ConfigureAwait(true);
+            ActiveProfile = null;
+            if (Profiles.Count > 0)
+            {
+                await SelectProfileAsync(Profiles[0], CancellationToken.None).ConfigureAwait(true);
+            }
+        }
+    }
+
+    /// <summary>Saves the editor's profile and secret, replacing an existing profile with the same id.</summary>
+    internal async Task<ProfileItemViewModel> SaveProfileAsync(ProfileEditorViewModel editor)
+    {
+        var (profile, secret) = editor.Build();
+        var item = new ProfileItemViewModel(profile);
+        var index = Profiles.ToList().FindIndex(p => p.Profile.Id == profile.Id);
+        if (index >= 0)
+        {
+            Profiles[index] = item;
+        }
+        else
+        {
+            Profiles.Add(item);
+        }
+
+        if (secret is null)
+        {
+            await _secrets.DeleteAsync(profile.SecretKey).ConfigureAwait(true);
+        }
+        else
+        {
+            await _secrets.SetAsync(profile.SecretKey, secret).ConfigureAwait(true);
+        }
+
+        await _profileStore.SaveAsync(Profiles.Select(p => p.Profile).ToList()).ConfigureAwait(true);
+        return item;
+    }
+
+    private async Task ConnectAsync(CancellationToken cancellationToken)
+    {
+        if (ActiveProfile is null)
+        {
+            return;
+        }
+
+        await DisconnectAsync().ConfigureAwait(true);
+        ErrorText = null;
+        IsSyncing = true;
+        var profile = ActiveProfile.Profile;
+        try
+        {
+            // Show the last-known entity list at once; the sync below reconciles it.
+            var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            if (cached.Count > 0)
+            {
+                Browser.Load(cached);
+                IsFromCache = true;
+            }
+
+            _connection = await _connectionService.ConnectAsync(profile, cancellationToken).ConfigureAwait(true);
+            ConnectedProfile = _connection.Profile;
+            OnPropertyChanged(nameof(StatusRefreshText));
+            _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
+            _counts.EntityNotFound += OnEntityNotFound;
+            StartBackgroundLoops();
+            await SyncAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            ErrorText = "Connect cancelled.";
+        }
+#pragma warning disable CA1031 // Surface any connect failure in the UI rather than crash.
+        catch (Exception ex)
+        {
+            ErrorText = $"Could not connect to {ActiveProfile.Name}. {ErrorMessages.Describe(ex, ActiveProfile.Profile)}";
+        }
+#pragma warning restore CA1031
+        finally
+        {
+            IsSyncing = false;
+        }
+    }
+
+    private async Task DisconnectAsync()
+    {
+        _backgroundCts?.Cancel();
+        _backgroundCts?.Dispose();
+        _backgroundCts = null;
+        if (_counts is not null)
+        {
+            _counts.EntityNotFound -= OnEntityNotFound;
+            _counts.Dispose();
+            _counts = null;
         }
 
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(true);
             _connection = null;
-            ConnectedProfile = null;
         }
 
-        StatusText = $"Connecting to {SelectedProfile.Name}…";
-        try
-        {
-            _connection = await _connectionService.ConnectAsync(SelectedProfile.Profile, cancellationToken).ConfigureAwait(true);
-            ConnectedProfile = _connection.Profile;
-            await SyncAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            StatusText = "Connect cancelled";
-        }
-#pragma warning disable CA1031 // Surface any connect failure in the status bar rather than crash the UI.
-        catch (Exception ex)
-        {
-            StatusText = $"Connect failed: {ex.Message}";
-        }
-#pragma warning restore CA1031
+        ConnectedProfile = null;
+        LastSyncedAt = null;
+        IsFromCache = false;
+        Detail = null;
+        Browser.Load([]);
     }
+
+    /// <summary>Reconnects to the active profile after a failure.</summary>
+    [RelayCommand]
+    private Task RetryAsync(CancellationToken cancellationToken) => ConnectAsync(cancellationToken);
 
     private bool CanRefresh() => ConnectedProfile is not null;
 
     /// <summary>Manual refresh (F5).</summary>
     [RelayCommand(CanExecute = nameof(CanRefresh))]
-    private Task RefreshAsync(CancellationToken cancellationToken) => SyncAsync(cancellationToken);
+    private async Task RefreshAsync(CancellationToken cancellationToken)
+    {
+        ErrorText = null;
+        IsSyncing = true;
+        try
+        {
+            await SyncAsync(cancellationToken).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ErrorText = $"Refresh failed. {ErrorMessages.Describe(ex, ConnectedProfile)}";
+        }
+#pragma warning restore CA1031
+        finally
+        {
+            IsSyncing = false;
+        }
+    }
 
-    // TODO(M2): show the SQLite cache first, then reconcile in the background via IEntityCache.
     private async Task SyncAsync(CancellationToken cancellationToken)
+    {
+        if (_connection is null || ConnectedProfile is null)
+        {
+            return;
+        }
+
+        var generation = ++_syncGeneration;
+        var profileId = ConnectedProfile.Id;
+
+        // Greyed-out rows the user has now seen leave the tree on this sync.
+        await _cache.MarkSeenAsync(profileId, Browser.ShownRemovedPaths(), cancellationToken).ConfigureAwait(true);
+
+        var outcome = await _sync.SyncAsync(profileId, _connection.Entities, cancellationToken).ConfigureAwait(true);
+        if (generation != _syncGeneration || ConnectedProfile?.Id != profileId)
+        {
+            return; // A newer sync or a profile switch superseded this one.
+        }
+
+        Browser.Load(outcome.Entities, outcome.Diff);
+        IsFromCache = false;
+        LastSyncedAt = DateTimeOffset.Now;
+        if (outcome.FailedTopics.Count > 0)
+        {
+            ErrorText = $"Could not list subscriptions for {string.Join(", ", outcome.FailedTopics.Take(3))}"
+                + (outcome.FailedTopics.Count > 3 ? $" and {outcome.FailedTopics.Count - 3} more." : ".");
+        }
+
+        OnPropertyChanged(nameof(SidebarFootText));
+    }
+
+    /// <summary>Clears this profile's entity cache and syncs from scratch.</summary>
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    private async Task ClearCacheAsync(CancellationToken cancellationToken)
+    {
+        if (ConnectedProfile is null)
+        {
+            return;
+        }
+
+        await _cache.ClearAsync(ConnectedProfile.Id, cancellationToken).ConfigureAwait(true);
+        Browser.Load([]);
+        await RefreshAsync(cancellationToken).ConfigureAwait(true);
+    }
+
+    private void OnSelectedRowChanged()
+    {
+        var row = Browser.SelectedRow;
+        if (row is null)
+        {
+            Detail = null;
+            return;
+        }
+
+        if (Detail?.Row == row)
+        {
+            return;
+        }
+
+        RoutingMap = null;
+        var routing = row.IsRemoved || row.IsRule
+            ? null
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs);
+        _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
+    }
+
+    /// <summary>An operation got "not found": mark the stale entry removed on the spot, as a sync would.</summary>
+    private async void OnEntityNotFound(object? sender, EntityPath path)
+    {
+        if (ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        try
+        {
+            await _cache.MarkRemovedAsync(profile.Id, path, DateTimeOffset.UtcNow).ConfigureAwait(true);
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+        }
+#pragma warning disable CA1031 // async void event handler.
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+    }
+
+    private void StartBackgroundLoops()
+    {
+        _backgroundCts = new CancellationTokenSource();
+        _ = CountsLoopAsync(_backgroundCts.Token);
+        if (ConnectedProfile?.AutoRefresh is { } interval and not AutoRefreshInterval.Off)
+        {
+            _ = AutoSyncLoopAsync(TimeSpan.FromMinutes((int)interval), _backgroundCts.Token);
+        }
+    }
+
+    /// <summary>Refreshes visible counts every 20 seconds while the window is focused.</summary>
+    private async Task CountsLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(true))
+            {
+                if (IsWindowActive && _counts is not null)
+                {
+                    await _counts.RefreshVisibleAsync(cancellationToken).ConfigureAwait(true);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task AutoSyncLoopAsync(TimeSpan interval, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(true))
+            {
+                if (!IsSyncing)
+                {
+                    await RefreshAsync(cancellationToken).ConfigureAwait(true);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _backgroundCts?.Cancel();
+        _backgroundCts?.Dispose();
+        _counts?.Dispose();
+        if (_connection is not null)
+        {
+            await _connection.DisposeAsync().ConfigureAwait(false);
+            _connection = null;
+        }
+    }
+
+    // ---- Entity management (M4) ----
+
+    /// <summary>Create, edit, delete and recreate need a connection and a writable profile.</summary>
+    public bool CanModifyEntities => _connection is not null && ConnectedProfile is { IsReadOnly: false };
+
+    /// <summary>The topic a new subscription goes under: the selected topic, or the selected subscription's topic.</summary>
+    public string? SelectedTopicName => Detail?.Path.Kind switch
+    {
+        EntityKind.Topic => Detail.Path.Name,
+        EntityKind.Subscription => Detail.Path.Topic,
+        _ => null,
+    };
+
+    private bool CanEditSelected() => CanModifyEntities && Detail is { Row.IsRemoved: false, Path.Kind: not EntityKind.Rule };
+
+    /// <summary>Opens the editor for a new queue, topic or subscription ("queue", "topic", "subscription").</summary>
+    [RelayCommand(CanExecute = nameof(CanModifyEntities))]
+    private async Task NewEntityAsync(string? kind)
     {
         if (_connection is null)
         {
             return;
         }
 
-        StatusText = "Syncing…";
-        var found = new List<EntityPath>();
-        await foreach (var entity in _connection.Entities.ListQueuesAndTopicsAsync(cancellationToken).ConfigureAwait(true))
+        var entityKind = kind switch
         {
-            found.Add(entity.Path);
+            "topic" => EntityKind.Topic,
+            "subscription" => EntityKind.Subscription,
+            _ => EntityKind.Queue,
+        };
+        if (entityKind == EntityKind.Subscription && SelectedTopicName is null)
+        {
+            StatusMessage = "Select a topic first, then add a subscription to it.";
+            return;
         }
 
-        SetEntities(found);
-        StatusText = $"Synced {DateTime.Now:HH:mm} · {found.Count} entities";
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, entityKind, SelectedTopicName);
+        await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
+        await AfterSaveAsync(editor).ConfigureAwait(true);
     }
 
-    internal void SetEntities(IReadOnlyCollection<EntityPath> paths)
+    [RelayCommand(CanExecute = nameof(CanEditSelected))]
+    private async Task EditEntityAsync()
     {
-        _rows.Clear();
-        foreach (var path in paths)
+        if (_connection is null || Detail is null)
         {
-            _rows[path] = new EntityRowViewModel(path);
+            return;
         }
 
-        _index.Replace(paths);
-        ApplyFilter();
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, Detail.Row.Entity.Descriptor);
+        await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
+        await AfterSaveAsync(editor).ConfigureAwait(true);
     }
 
-    private void ApplyFilter()
+    private async Task AfterSaveAsync(EntityEditorViewModel editor)
     {
-        var selected = SelectedEntity?.Path;
-        VisibleEntities.Clear();
-        foreach (var path in _index.Search(SearchText))
+        if (!editor.Saved || editor.Result is not { } result || ConnectedProfile is not { } profile)
         {
-            VisibleEntities.Add(_rows[path]);
+            return;
         }
 
-        SelectedEntity = selected is { } p && _rows.TryGetValue(p, out var row) && VisibleEntities.Contains(row) ? row : null;
+        await _cache.UpsertAsync(profile.Id, result, DateTimeOffset.UtcNow).ConfigureAwait(true);
+        Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+        Detail = null; // rebuild the pane from the new settings
+        Navigate(result.Path);
+        StatusMessage = editor.IsNew ? $"Created {editor.KindName} {result.Path}." : $"Saved {result.Path}.";
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>Deletes the selected entity after a confirm naming it and the profile (typed on Azure).</summary>
+    [RelayCommand(CanExecute = nameof(CanEditSelected))]
+    private async Task DeleteEntityAsync()
     {
-        if (_connection is not null)
+        if (_connection is null || Detail is null || ConnectedProfile is not { } profile)
         {
-            await _connection.DisposeAsync().ConfigureAwait(false);
-            _connection = null;
+            return;
         }
+
+        var path = Detail.Path;
+        var kindName = Detail.Row.KindName.ToLowerInvariant();
+        var inbound = path.Kind == EntityKind.Subscription ? [] : Routing.Inbound(path.Name);
+        var subs = path.Kind == EntityKind.Topic ? Routing.SubscriptionsOf(path.Name).Count : 0;
+        var details = new List<string> { $"Deletes {kindName} {path} and every message in it on {profile.Name}. This can't be undone." };
+        if (subs > 0)
+        {
+            details.Add($"Its {subs} {(subs == 1 ? "subscription goes" : "subscriptions go")} with it.");
+        }
+
+        if (inbound.Count > 0)
+        {
+            details.Add($"{inbound.Count} {(inbound.Count == 1 ? "entity forwards" : "entities forward")} here and will start failing: {string.Join(", ", inbound.Take(3).Select(i => i.Source.ToString()))}{(inbound.Count > 3 ? "…" : string.Empty)}.");
+        }
+
+        details.Add("You can recreate it from Recently removed for 7 days, without its messages.");
+        if (!await _dialogs.ConfirmAsync(
+                $"Delete {kindName} {path.Name}?",
+                string.Join(" ", details),
+                "Delete",
+                profile is AzureProfile ? path.Name : null).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        try
+        {
+            await _connection.Entities.DeleteAsync(path).ConfigureAwait(true);
+            var now = DateTimeOffset.UtcNow;
+            await _cache.MarkRemovedAsync(profile.Id, path, now).ConfigureAwait(true);
+            foreach (var sub in path.Kind == EntityKind.Topic ? Routing.SubscriptionsOf(path.Name) : [])
+            {
+                await _cache.MarkRemovedAsync(profile.Id, sub.Path, now).ConfigureAwait(true);
+            }
+
+            Browser.SelectedRow = null;
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+            StatusMessage = $"Deleted {kindName} {path}.";
+        }
+#pragma warning disable CA1031 // Report the failure; nothing changed locally.
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync($"Couldn't delete {path}", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Recreates a removed entity from its cached settings (messages are gone for good).</summary>
+    [RelayCommand(CanExecute = nameof(CanModifyEntities))]
+    private async Task RecreateAsync(EntityRowViewModel? row)
+    {
+        if (_connection is null || row is not { IsRemoved: true } || ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        if (row.Kind == EntityKind.Subscription && !Routing.Exists(row.Path.Topic!))
+        {
+            StatusMessage = $"Recreate topic {row.Path.Topic} first.";
+            return;
+        }
+
+        try
+        {
+            var created = await _connection.Entities.CreateAsync(row.Entity.Descriptor).ConfigureAwait(true);
+            await _cache.UpsertAsync(profile.Id, created, DateTimeOffset.UtcNow).ConfigureAwait(true);
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+            Navigate(created.Path);
+            StatusMessage = $"Recreated {created.Path}.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync($"Couldn't recreate {row.Path}", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    private bool CanUseEmulatorTools() => _emulator is not null && ConnectedProfile is EmulatorProfile;
+
+    /// <summary>Writes every live entity to the emulator's Config.json so it survives a restart.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseEmulatorTools))]
+    private async Task SaveToConfigAsync(CancellationToken cancellationToken)
+    {
+        if (_emulator is null || ConnectedProfile is not EmulatorProfile profile)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(profile.ConfigJsonPath))
+        {
+            await _dialogs.ShowErrorAsync(
+                "Where is Config.json?",
+                $"Edit the profile \"{profile.Name}\" and set the path to the Config.json your emulator container mounts (in this repo: emulator/Config.json).").ConfigureAwait(true);
+            return;
+        }
+
+        try
+        {
+            var entities = LiveDescriptors().ToList();
+            await _emulator.SaveToConfigAsync(profile, entities, cancellationToken).ConfigureAwait(true);
+            StatusMessage = $"Saved {entities.Count(e => e.Path.Kind != EntityKind.Subscription)} queues and topics to {profile.ConfigJsonPath}.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync("Couldn't save Config.json", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Restores the baseline Config.json and restarts the emulator container.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseEmulatorTools))]
+    private async Task ResetEmulatorAsync(CancellationToken cancellationToken)
+    {
+        if (_emulator is null || ConnectedProfile is not EmulatorProfile profile)
+        {
+            return;
+        }
+
+        var container = string.IsNullOrWhiteSpace(profile.ContainerName) ? "the emulator container" : $"container {profile.ContainerName}";
+        if (!await _dialogs.ConfirmAsync(
+                $"Reset {profile.Name}?",
+                $"Restores Config.json to how it was before your first save from AZBStudio, then restarts {container}. Entities and messages created since are lost.",
+                "Reset emulator").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        try
+        {
+            StatusMessage = "Restarting the emulator…";
+            await _emulator.ResetAsync(profile, cancellationToken).ConfigureAwait(true);
+            StatusMessage = "Emulator restarted. Syncing once it's back up…";
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(true);
+            await RefreshAsync(cancellationToken).ConfigureAwait(true);
+            StatusMessage = "Emulator reset.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StatusMessage = null;
+            await _dialogs.ShowErrorAsync("Couldn't reset the emulator", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
     }
 }

@@ -1,3 +1,5 @@
+using AZBStudio.Core.ViewModels;
+
 namespace AZBStudio.Core.Services;
 
 /// <summary>UI dialogs, abstracted so view models stay free of Avalonia.</summary>
@@ -7,7 +9,13 @@ public interface IDialogService
     /// Confirms a destructive action. The dialog names the entity and the profile;
     /// when <paramref name="typedConfirmation"/> is set the user must type it to proceed.
     /// </summary>
-    Task<bool> ConfirmAsync(string title, string message, string? typedConfirmation = null);
+    Task<bool> ConfirmAsync(string title, string message, string confirmLabel, string? typedConfirmation = null);
 
     Task ShowErrorAsync(string title, string message);
+
+    /// <summary>Shows the profile editor modally. Check <see cref="ProfileEditorViewModel.Saved"/> afterwards.</summary>
+    Task EditProfileAsync(ProfileEditorViewModel editor);
+
+    /// <summary>Shows the entity editor modally. Check <see cref="EntityEditorViewModel.Saved"/> afterwards.</summary>
+    Task EditEntityAsync(EntityEditorViewModel editor);
 }

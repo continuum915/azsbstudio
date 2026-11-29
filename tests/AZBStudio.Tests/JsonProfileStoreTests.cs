@@ -1,4 +1,5 @@
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Secrets;
 
 namespace AZBStudio.Tests;
 

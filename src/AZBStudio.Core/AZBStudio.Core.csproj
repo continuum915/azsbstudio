@@ -1,8 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- View models, entity index, search, profile model and service contracts.
        No Avalonia or Azure SDK references, so everything here is unit-testable. -->
+  <PropertyGroup>
+    <!-- LibraryImport for Windows Credential Manager. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="AZBStudio.Tests" />
