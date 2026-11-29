@@ -1,0 +1,14 @@
+namespace AZBStudio.App;
+
+/// <summary>Where AZBStudio keeps its files in the user's app-data folder.</summary>
+internal static class AppPaths
+{
+    public static string DataDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create),
+        "AZBStudio");
+
+    public static string ProfilesFile => Path.Combine(DataDirectory, "profiles.json");
+
+    /// <summary>One SQLite entity cache per profile.</summary>
+    public static string EntityCacheFile(Guid profileId) => Path.Combine(DataDirectory, "cache", $"{profileId:N}.db");
+}

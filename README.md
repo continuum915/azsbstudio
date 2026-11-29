@@ -1,0 +1,44 @@
+# AZBStudio
+
+A fast, cross-platform desktop explorer for Azure Service Bus, built with .NET 10 and Avalonia 12.
+It treats the local [Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator)
+as a first-class target alongside Azure namespaces, and stays responsive on namespaces with 500+ queues and topics.
+
+> Status: early scaffold. The shell, profile model and service contracts are in place; features land milestone by milestone.
+
+## Planned for v1
+
+- Connection profiles for the local emulator and Azure (connection string or Entra ID), with secrets in the OS secret store.
+- Instant entity tree from a per-profile SQLite cache, reconciled in the background; removed entities stay greyed out and a 7-day "Recently removed" filter offers one-click recreate.
+- Search as you type (Ctrl+K), live counts for visible rows only.
+- Peek, send, receive, resubmit and purge, including dead-letter queues.
+- Create, edit and delete queues, topics, subscriptions and rules, on the emulator too (admin API in emulator 2.0+), with "Save to Config.json" so emulator changes survive restarts.
+
+## Solution layout
+
+| Project | Purpose |
+| --- | --- |
+| `src/AZBStudio.App` | Avalonia views, styles, startup and dependency injection |
+| `src/AZBStudio.Core` | View models, entity index and search, profile model, service interfaces. No Avalonia or Azure references |
+| `src/AZBStudio.ServiceBus` | Azure SDK adapters (`IEntityManager`, `IMessageService`, connections) |
+| `src/AZBStudio.Emulator` | Emulator `Config.json` reader and writer, container restart, health check |
+| `tests/AZBStudio.Tests` | Unit tests (xUnit v3) |
+
+Package versions live in `Directory.Packages.props`.
+
+## Build and run
+
+Requires the .NET 10 SDK.
+
+```sh
+dotnet build
+dotnet test
+dotnet run --project src/AZBStudio.App
+```
+
+On first launch the app adds a "Local emulator" profile pointing at `localhost` with the emulator's default key.
+Profiles are stored in `AZBStudio/profiles.json` under your app-data folder.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AZBStudio.App/AZBStudio.App.csproj" />
+    <Project Path="src/AZBStudio.Core/AZBStudio.Core.csproj" />
+    <Project Path="src/AZBStudio.Emulator/AZBStudio.Emulator.csproj" />
+    <Project Path="src/AZBStudio.ServiceBus/AZBStudio.ServiceBus.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AZBStudio.Tests/AZBStudio.Tests.csproj" />
+  </Folder>
+</Solution>

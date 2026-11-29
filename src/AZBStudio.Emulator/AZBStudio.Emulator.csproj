@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Emulator tooling: Config.json reader and writer, container restart, health check, reset. -->
+  <ItemGroup>
+    <ProjectReference Include="..\AZBStudio.Core\AZBStudio.Core.csproj" />
+    <ProjectReference Include="..\AZBStudio.ServiceBus\AZBStudio.ServiceBus.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="AZBStudio.Tests" />
+  </ItemGroup>
+</Project>

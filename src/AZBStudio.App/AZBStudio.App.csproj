@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Avalonia views, styles, startup and dependency injection. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>AZBStudio</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AZBStudio.Core\AZBStudio.Core.csproj" />
+    <ProjectReference Include="..\AZBStudio.ServiceBus\AZBStudio.ServiceBus.csproj" />
+    <ProjectReference Include="..\AZBStudio.Emulator\AZBStudio.Emulator.csproj" />
+  </ItemGroup>
+</Project>
