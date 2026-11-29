@@ -9,6 +9,9 @@ internal static class AppPaths
 
     public static string ProfilesFile => Path.Combine(DataDirectory, "profiles.json");
 
+    /// <summary>Saved send templates for every profile.</summary>
+    public static string TemplatesFile => Path.Combine(DataDirectory, "templates.json");
+
     /// <summary>One SQLite entity cache per profile.</summary>
     public static string EntityCacheFile(Guid profileId) => Path.Combine(DataDirectory, "cache", $"{profileId:N}.db");
 }

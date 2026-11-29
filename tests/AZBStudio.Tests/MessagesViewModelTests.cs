@@ -157,5 +157,11 @@ public sealed class MessagesViewModelTests : IAsyncDisposable
         public Task EditEntityAsync(EntityEditorViewModel editor) => Task.CompletedTask;
 
         public Task<string?> PickFileAsync(string title, string filterName, string pattern) => Task.FromResult<string?>(null);
+
+        public Task<string?> PickSaveFileAsync(string title, string suggestedName, string filterName, string pattern) => Task.FromResult<string?>(null);
+
+        public Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText) => Task.FromResult<string?>(null);
+
+        public Task EditMessageAsync(MessageEditorViewModel editor) => Task.CompletedTask;
     }
 }

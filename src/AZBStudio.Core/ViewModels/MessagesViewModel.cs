@@ -17,10 +17,15 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
 {
     private readonly Lazy<EnvelopeInfo?> _envelope = new(() => MassTransitEnvelope.TryRead(message.Body, message.ContentType));
 
+    private SearchableMessage? _searchable;
+
     public ServiceBusMessageView Message { get; } = message;
 
     /// <summary>The MassTransit envelope, when the body is one.</summary>
     public EnvelopeInfo? Envelope => _envelope.Value;
+
+    /// <summary>What the search filter matches against; decoded once.</summary>
+    public SearchableMessage Searchable => _searchable ??= new SearchableMessage(Message, Envelope);
 
     public bool IsMassTransit => Envelope is not null;
 
@@ -76,12 +81,18 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
 public sealed record PropertyRow(string Name, string Value);
 
 /// <summary>
-/// The Messages and Dead-letter tabs: peek pages of messages, inspect one, receive with a lock and
-/// settle, resubmit dead letters, and purge. Every destructive step names the entity and profile.
+/// The Messages and Dead-letter tabs: peek pages of messages, search them, inspect one, receive with a lock and
+/// settle, resubmit dead letters (as they are, edited, or all of them), delete selected dead letters, resend,
+/// export to JSON, and purge. Every destructive step names the entity and profile.
 /// </summary>
 public sealed partial class MessagesViewModel : ViewModelBase
 {
     public const int PageSize = 50;
+
+    /// <summary>"Search all" and "Resubmit all" read at most this many messages.</summary>
+    public const int MaxScan = 5000;
+
+    private const int ScanPage = 250;
 
     private readonly IMessageService? _messages;
     private readonly ConnectionProfile? _profile;
@@ -89,6 +100,13 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private readonly Func<Task>? _changed;
     private readonly MessageTypeCatalog? _catalog;
     private readonly Action<string, string>? _useAsTemplate;
+    private readonly Action<ServiceBusMessageView>? _editAndSend;
+    private readonly Func<EntityPath, bool>? _duplicateDetection;
+    private readonly Func<EntityRuntimeCounts?>? _counts;
+    private readonly TimeProvider _time;
+    private readonly List<MessageRowViewModel> _all = [];
+    private MessageFilter _filter = MessageFilter.Empty;
+    private CancellationTokenSource? _operation;
 
     public MessagesViewModel(
         EntityPath path,
@@ -99,10 +117,18 @@ public sealed partial class MessagesViewModel : ViewModelBase
         Func<Task>? changed = null,
         string? forwardsTo = null,
         MessageTypeCatalog? massTransit = null,
-        Action<string, string>? useAsTemplate = null)
+        Action<string, string>? useAsTemplate = null,
+        Action<ServiceBusMessageView>? editAndSend = null,
+        Func<EntityPath, bool>? duplicateDetection = null,
+        Func<EntityRuntimeCounts?>? counts = null,
+        TimeProvider? time = null)
     {
         _catalog = massTransit;
         _useAsTemplate = useAsTemplate;
+        _editAndSend = editAndSend;
+        _duplicateDetection = duplicateDetection;
+        _counts = counts;
+        _time = time ?? TimeProvider.System;
         Path = path;
         ForwardsTo = forwardsTo;
         SubQueue = subQueue;
@@ -110,11 +136,15 @@ public sealed partial class MessagesViewModel : ViewModelBase
         _profile = profile;
         _dialogs = dialogs;
         _changed = changed;
+        SendTarget = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
     }
 
     public EntityPath Path { get; }
 
     public SubQueue SubQueue { get; }
+
+    /// <summary>Where resubmit and resend go: the entity, or a subscription's topic.</summary>
+    public EntityPath SendTarget { get; }
 
     public bool IsDeadLetter => SubQueue == SubQueue.DeadLetter;
 
@@ -133,11 +163,15 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public string Where => IsDeadLetter ? $"the dead-letter queue of {Path}" : Path.ToString();
 
+    /// <summary>The rows the filter lets through (all loaded rows when there's no filter).</summary>
     public ObservableCollection<MessageRowViewModel> Messages { get; } = [];
+
+    /// <summary>How many messages are loaded, filtered or not.</summary>
+    public int LoadedCount => _all.Count;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(SelectedBody), nameof(SelectedProperties), nameof(IsSelectedMassTransit), nameof(SelectedMassTransit), nameof(BodyTitle), nameof(EnvelopeToggleText))]
-    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand), nameof(EditAndSendCommand), nameof(EditAndResubmitCommand), nameof(ResendCommand))]
     public partial MessageRowViewModel? SelectedMessage { get; set; }
 
     public bool HasSelection => SelectedMessage is not null;
@@ -166,6 +200,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public bool CanUseAsTemplate => _useAsTemplate is not null;
 
+    /// <summary>"Edit and send" is wired (it isn't in tests that don't need it).</summary>
+    public bool CanEditAndSendAny => _useAsTemplate is not null || _editAndSend is not null;
+
     [RelayCommand]
     private void ToggleEnvelope() => ShowEnvelope = !ShowEnvelope;
 
@@ -181,21 +218,46 @@ public sealed partial class MessagesViewModel : ViewModelBase
         }
     }
 
+    private bool CanEditAndSend() => SelectedMessage is not null && (CanApplyTemplate() || _editAndSend is not null);
+
+    /// <summary>
+    /// Opens "Routing &amp; send" with the selected message loaded, to change it and send it again. A MassTransit
+    /// message opens in MassTransit mode with its type and payload; anything else with its body and properties.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanEditAndSend))]
+    private void EditAndSend()
+    {
+        if (CanApplyTemplate())
+        {
+            UseAsTemplate();
+        }
+        else if (SelectedMessage is { } row)
+        {
+            _editAndSend?.Invoke(row.Message);
+        }
+    }
+
     public IReadOnlyList<PropertyRow> SelectedProperties => SelectedMessage is null ? [] : Describe(SelectedMessage.Message);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmpty))]
     public partial bool IsLoaded { get; set; }
 
-    public bool IsEmpty => IsLoaded && Messages.Count == 0;
+    public bool IsEmpty => IsLoaded && _all.Count == 0;
 
-    public bool HasRows => Messages.Count > 0;
+    public bool HasRows => _all.Count > 0;
 
     public string EmptyText => IsDeadLetter ? "No dead-lettered messages." : "No active messages.";
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand),
+        nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(SearchAllCommand),
+        nameof(ExportCommand))]
     public partial bool IsBusy { get; set; }
+
+    /// <summary>A long operation (search all, resubmit all, delete, purge) is running and can be stopped.</summary>
+    [ObservableProperty]
+    public partial bool CanStop { get; set; }
 
     [ObservableProperty]
     public partial bool HasMore { get; set; }
@@ -214,18 +276,93 @@ public sealed partial class MessagesViewModel : ViewModelBase
     public bool CanModify => _messages is not null && !IsReadOnly;
 
     public string? ModifyDisabledReason => IsReadOnly
-        ? "Read-only profile: receive, resubmit and purge are turned off"
+        ? "Read-only profile: receive, resubmit, resend, delete and purge are turned off"
         : _messages is null ? "Connect to change messages" : null;
 
-    public int CheckedCount => Messages.Count(m => m.IsChecked);
+    // ---- Search ----
+
+    /// <summary>The search box. See <see cref="MessageFilter"/> for the syntax.</summary>
+    [ObservableProperty]
+    public partial string FilterText { get; set; } = string.Empty;
+
+    /// <summary>MassTransit types among the loaded messages, for the type picker; the first entry means "any".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTypeFilters))]
+    public partial IReadOnlyList<string> TypeFilters { get; set; } = [AnyType];
+
+    public const string AnyType = "Any message type";
+
+    public bool HasTypeFilters => TypeFilters.Count > 1;
+
+    [ObservableProperty]
+    public partial string? SelectedTypeFilter { get; set; } = AnyType;
+
+    public bool IsFiltered => !_filter.IsEmpty || (SelectedTypeFilter is not null && SelectedTypeFilter != AnyType);
+
+    /// <summary>"12 of 50 loaded messages match", shown while a filter is on.</summary>
+    public string? MatchText => IsFiltered
+        ? $"{Messages.Count:N0} of {_all.Count:N0} loaded {Plural(_all.Count, "message")} {(Messages.Count == 1 ? "matches" : "match")}"
+            + (HasMore ? ". Search all to look further." : ".")
+        : null;
+
+    public bool NoMatches => IsFiltered && Messages.Count == 0 && _all.Count > 0;
+
+    public const string FilterHelp =
+        "Words match anywhere. field:text contains, field=value equals, != > >= < <= compare (numbers and dates too), -term excludes. "
+        + "Fields: subject, id, correlation, session, contenttype, reason, description, type, body, seq, deliveries, enqueued. "
+        + "Any other name is an application property; name: means it's present. Quote phrases: \"out of stock\".";
+
+    partial void OnFilterTextChanged(string value)
+    {
+        _filter = MessageFilter.Parse(value);
+        ApplyFilter();
+    }
+
+    partial void OnSelectedTypeFilterChanged(string? value) => ApplyFilter();
+
+    [RelayCommand]
+    private void ClearFilter()
+    {
+        FilterText = string.Empty;
+        SelectedTypeFilter = AnyType;
+    }
+
+    // ---- Checked rows ----
+
+    public int CheckedCount => _all.Count(m => m.IsChecked);
+
+    public bool NothingChecked => CheckedCount == 0;
+
+    private List<MessageRowViewModel> CheckedRows() => [.. _all.Where(m => m.IsChecked)];
+
+    /// <summary>Checked rows, or the selected one when nothing is checked.</summary>
+    private List<MessageRowViewModel> Chosen() => CheckedCount > 0 ? CheckedRows() : SelectedMessage is { } row ? [row] : [];
 
     public string ResubmitLabel => CheckedCount > 0 ? $"Resubmit {CheckedCount}" : "Resubmit";
+
+    public string DeleteLabel => CheckedCount > 0 ? $"Delete {CheckedCount}…" : "Delete…";
+
+    public string ResendLabel => CheckedCount > 0 ? $"Resend {CheckedCount}…" : "Resend…";
+
+    public string ExportLabel => CheckedCount > 0 ? $"Export {CheckedCount}…" : IsFiltered ? $"Export {Messages.Count}…" : "Export…";
+
+    public string EditResubmitLabel => CheckedCount > 1 ? $"Edit and resubmit {CheckedCount}…" : "Edit and resubmit…";
 
     private bool CanRead() => _messages is not null && !IsBusy && !IsForwarded;
 
     private bool CanChange() => CanModify && !IsBusy && !IsForwarded;
 
     private bool CanResubmit() => CanChange() && IsDeadLetter && CheckedCount > 0;
+
+    private bool CanResubmitAll() => CanChange() && IsDeadLetter && _all.Count > 0;
+
+    private bool CanEditResubmit() => CanChange() && IsDeadLetter && (CheckedCount > 0 || SelectedMessage is not null);
+
+    private bool CanDeleteChecked() => CanChange() && IsDeadLetter && CheckedCount > 0;
+
+    private bool CanResend() => CanChange() && (CheckedCount > 0 || SelectedMessage is not null);
+
+    private bool CanExport() => !IsBusy && (Messages.Count > 0 || CheckedCount > 0);
 
     /// <summary>Loads the first page (peek, no locks). Safe on read-only profiles.</summary>
     [RelayCommand(CanExecute = nameof(CanRead))]
@@ -243,7 +380,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanRead))]
     private async Task LoadMoreAsync(CancellationToken cancellationToken)
     {
-        if (Messages.Count == 0)
+        if (_all.Count == 0)
         {
             await PeekAsync(cancellationToken).ConfigureAwait(true);
             return;
@@ -251,7 +388,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
         await RunAsync(async () =>
         {
-            var from = Messages.Max(m => m.SequenceNumber) + 1;
+            var from = _all.Max(m => m.SequenceNumber) + 1;
             var page = await _messages!.PeekAsync(Path, SubQueue, from, PageSize, cancellationToken).ConfigureAwait(true);
             _catalog?.Record(Path, page);
             foreach (var m in page)
@@ -260,7 +397,25 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
 
             HasMore = page.Count == PageSize;
+            ApplyFilter();
         }).ConfigureAwait(true);
+    }
+
+    /// <summary>Peeks everything (up to <see cref="MaxScan"/>) so the filter covers the whole queue.</summary>
+    [RelayCommand(CanExecute = nameof(CanRead))]
+    private async Task SearchAllAsync(CancellationToken cancellationToken)
+    {
+        await RunAsync(async token =>
+        {
+            var all = await ScanAsync(n => Status = $"Reading messages… {n:N0}", token).ConfigureAwait(true);
+            Replace(all.Messages);
+            HasMore = all.Truncated;
+            Status = all.Truncated
+                ? $"Read the first {MaxScan:N0} messages. {Messages.Count:N0} match."
+                : IsFiltered
+                    ? $"Read all {all.Messages.Count:N0} {Plural(all.Messages.Count, "message")}. {Messages.Count:N0} {(Messages.Count == 1 ? "matches" : "match")}."
+                    : $"Read all {all.Messages.Count:N0} {Plural(all.Messages.Count, "message")}.";
+        }, cancellationToken, busyText: "Reading messages…").ConfigureAwait(true);
     }
 
     /// <summary>Receives up to a page with a lock, so messages can be completed, abandoned or dead-lettered.</summary>
@@ -318,63 +473,279 @@ public sealed partial class MessagesViewModel : ViewModelBase
         }).ConfigureAwait(true);
     }
 
+    private string ResubmitTarget => Path.Kind == EntityKind.Subscription
+        ? $"topic {Path.Topic} (every subscription whose rules match gets a copy)"
+        : Path.ToString();
+
+    /// <summary>True when the send target drops repeated MessageIds, so copies need new ones.</summary>
+    public bool TargetHasDuplicateDetection => _duplicateDetection?.Invoke(SendTarget) == true;
+
+    private string DuplicateNote => TargetHasDuplicateDetection
+        ? $" {SendTarget.Name} has duplicate detection on, so each copy gets a new message ID."
+        : string.Empty;
+
+    private MessageEdit? DefaultEdit => TargetHasDuplicateDetection ? MessageEdit.FreshId : null;
+
     /// <summary>Sends checked dead letters back to their entity and removes them from the dead-letter queue.</summary>
     [RelayCommand(CanExecute = nameof(CanResubmit))]
     private async Task ResubmitAsync(CancellationToken cancellationToken)
     {
-        var rows = Messages.Where(m => m.IsChecked).ToList();
+        var rows = CheckedRows();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        if (!await ConfirmAsync(
+                $"Resubmit {rows.Count} {Plural(rows.Count, "message")}?",
+                $"Sends {rows.Count} {Plural(rows.Count, "message")} from {Where} back to {ResubmitTarget} on {ProfileName}, then removes {(rows.Count == 1 ? "it" : "them")} from the dead-letter queue.{DuplicateNote}",
+                "Resubmit").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        await ResubmitRowsAsync([.. rows.Select(r => r.SequenceNumber)], DefaultEdit, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>Edits one dead letter (or several in bulk), then resubmits the edited copies.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditResubmit))]
+    private async Task EditAndResubmitAsync(CancellationToken cancellationToken)
+    {
+        var rows = Chosen();
+        if (rows.Count == 0 || _dialogs is null)
+        {
+            return;
+        }
+
+        var editor = rows.Count == 1
+            ? new MessageEditorViewModel(rows[0].Message, ResubmitTarget, ProfileName, TargetHasDuplicateDetection)
+            : new MessageEditorViewModel(rows.Count, ResubmitTarget, ProfileName, TargetHasDuplicateDetection);
+        await _dialogs.EditMessageAsync(editor).ConfigureAwait(true);
+        if (!editor.Saved)
+        {
+            return;
+        }
+
+        await ResubmitRowsAsync([.. rows.Select(r => r.SequenceNumber)], editor.Build(), cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>Resubmits every dead letter (up to <see cref="MaxScan"/>), not only the loaded page.</summary>
+    [RelayCommand(CanExecute = nameof(CanResubmitAll))]
+    private async Task ResubmitAllAsync(CancellationToken cancellationToken)
+    {
+        var about = _counts?.Invoke() is { DeadLetter: > 0 } c ? $"all {c.DeadLetter:N0} messages" : "every message";
+        if (!await ConfirmAsync(
+                $"Resubmit all dead letters of {Path.Name}?",
+                $"Sends {about} in {Where} back to {ResubmitTarget} on {ProfileName}, then removes them from the dead-letter queue. At most {MaxScan:N0} are moved per run.{DuplicateNote}",
+                "Resubmit all",
+                _profile is AzureProfile ? Path.Name : null).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        await RunAsync(async token =>
+        {
+            var all = await ScanAsync(n => Status = $"Finding dead letters… {n:N0}", token).ConfigureAwait(true);
+            var sequences = all.Messages.Select(m => m.SequenceNumber).ToList();
+            var finished = false;
+            var progress = new Progress<int>(n =>
+            {
+                if (!finished)
+                {
+                    Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
+                }
+            });
+            var done = await _messages!.ResubmitAsync(Path, sequences, DefaultEdit, progress, token).ConfigureAwait(true);
+            finished = true;
+            Status = $"Resubmitted {done:N0} {Plural(done, "message")}."
+                + (done < sequences.Count ? $" {sequences.Count - done:N0} were no longer in the dead-letter queue." : string.Empty)
+                + (all.Truncated ? $" Only the first {MaxScan:N0} were moved; run it again for the rest." : string.Empty);
+            StatusIsError = done < sequences.Count;
+            await NotifyChangedAsync().ConfigureAwait(true);
+            Replace(await _messages.PeekAsync(Path, SubQueue, null, PageSize, token).ConfigureAwait(true));
+        }, cancellationToken, keepStatus: true).ConfigureAwait(true);
+    }
+
+    private async Task ResubmitRowsAsync(IReadOnlyList<long> sequences, MessageEdit? edit, CancellationToken cancellationToken)
+    {
+        await RunAsync(async token =>
+        {
+            var finished = false;
+            var progress = new Progress<int>(n =>
+            {
+                if (!finished)
+                {
+                    Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
+                }
+            });
+            var done = await _messages!.ResubmitAsync(Path, sequences, edit, progress, token).ConfigureAwait(true);
+            finished = true;
+            Status = done == sequences.Count
+                ? $"Resubmitted {done} {Plural(done, "message")}."
+                : $"Resubmitted {done} of {sequences.Count}. The rest were no longer in the dead-letter queue.";
+            StatusIsError = done != sequences.Count;
+            await NotifyChangedAsync().ConfigureAwait(true);
+            var page = await _messages.PeekAsync(Path, SubQueue, null, PageSize, token).ConfigureAwait(true);
+            Replace(page);
+        }, cancellationToken, keepStatus: true).ConfigureAwait(true);
+    }
+
+    /// <summary>Deletes the checked dead letters. Azure profiles must type the entity name.</summary>
+    [RelayCommand(CanExecute = nameof(CanDeleteChecked))]
+    private async Task DeleteCheckedAsync(CancellationToken cancellationToken)
+    {
+        var rows = CheckedRows();
+        if (!await ConfirmAsync(
+                $"Delete {rows.Count} {Plural(rows.Count, "message")}?",
+                $"Deletes {rows.Count} {Plural(rows.Count, "message")} from {Where} on {ProfileName}. This can't be undone.",
+                "Delete",
+                _profile is AzureProfile ? Path.Name : null).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        await RunAsync(async token =>
+        {
+            var sequences = rows.Select(r => r.SequenceNumber).ToList();
+            var finished = false;
+            var progress = new Progress<int>(n =>
+            {
+                if (!finished)
+                {
+                    Status = $"Deleting… {n:N0}";
+                }
+            });
+            var done = await _messages!.DeleteAsync(Path, SubQueue, sequences, progress, token).ConfigureAwait(true);
+            finished = true;
+            foreach (var row in rows)
+            {
+                Remove(row);
+            }
+
+            Status = done == rows.Count
+                ? $"Deleted {done} {Plural(done, "message")}."
+                : $"Deleted {done} of {rows.Count}. The rest were already gone.";
+            await NotifyChangedAsync().ConfigureAwait(true);
+        }, cancellationToken, keepStatus: true).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Sends the checked messages (or the selected one) again as they are, without touching the originals.
+    /// A subscription's messages go to its topic.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanResend))]
+    private async Task ResendAsync(CancellationToken cancellationToken)
+    {
+        var rows = Chosen();
         if (rows.Count == 0)
         {
             return;
         }
 
         var target = Path.Kind == EntityKind.Subscription
-            ? $"topic {Path.Topic} (every subscription whose rules match gets a copy)"
-            : Path.ToString();
+            ? $"topic {SendTarget.Name} (every subscription whose rules match gets a copy)"
+            : SendTarget.ToString();
+        var what = rows.Count == 1 ? $"message {rows[0].SequenceText}" : $"{rows.Count} messages";
         if (!await ConfirmAsync(
-                $"Resubmit {rows.Count} {Plural(rows.Count, "message")}?",
-                $"Sends {rows.Count} {Plural(rows.Count, "message")} from {Where} back to {target} on {ProfileName}, then removes {(rows.Count == 1 ? "it" : "them")} from the dead-letter queue.",
-                "Resubmit").ConfigureAwait(true))
+                $"Resend {what}?",
+                $"Sends a copy of {what} from {Where} to {target} on {ProfileName}. The original{(rows.Count == 1 ? " stays" : "s stay")} where {(rows.Count == 1 ? "it is" : "they are")}.{DuplicateNote}",
+                "Resend").ConfigureAwait(true))
         {
             return;
         }
 
         await RunAsync(async () =>
         {
-            var done = await _messages!.ResubmitAsync(Path, [.. rows.Select(r => r.SequenceNumber)], cancellationToken).ConfigureAwait(true);
-            Status = done == rows.Count
-                ? $"Resubmitted {done} {Plural(done, "message")}."
-                : $"Resubmitted {done} of {rows.Count}. The rest were no longer in the dead-letter queue.";
-            StatusIsError = done != rows.Count;
+            var edit = DefaultEdit;
+            var outgoing = rows.Select(r => MessageEdit.ToOutgoing(r.Message, edit)).ToList();
+            await _messages!.SendAsync(SendTarget, outgoing, cancellationToken).ConfigureAwait(true);
+            Status = $"Sent {what} to {SendTarget.Name} at {_time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}.";
             await NotifyChangedAsync().ConfigureAwait(true);
-            var page = await _messages.PeekAsync(Path, SubQueue, null, PageSize, cancellationToken).ConfigureAwait(true);
-            Replace(page);
+        }).ConfigureAwait(true);
+    }
+
+    /// <summary>Saves the checked messages, or every message the filter shows, as a JSON file.</summary>
+    [RelayCommand(CanExecute = nameof(CanExport))]
+    private async Task ExportAsync(CancellationToken cancellationToken)
+    {
+        if (_dialogs is null)
+        {
+            return;
+        }
+
+        var rows = CheckedCount > 0 ? CheckedRows() : [.. Messages];
+        var now = _time.GetUtcNow();
+        var file = await _dialogs.PickSaveFileAsync(
+            $"Export {rows.Count} {Plural(rows.Count, "message")}",
+            MessageExport.SuggestedFileName(Path, SubQueue, now),
+            "JSON",
+            "*.json").ConfigureAwait(true);
+        if (file is null)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var json = MessageExport.ToJson(Path, SubQueue, rows.Select(r => r.Message), IsFiltered && CheckedCount == 0 ? FilterDescription() : null, now);
+            await File.WriteAllTextAsync(file, json, cancellationToken).ConfigureAwait(true);
+            Status = $"Exported {rows.Count:N0} {Plural(rows.Count, "message")} to {System.IO.Path.GetFileName(file)}.";
         }, keepStatus: true).ConfigureAwait(true);
     }
+
+    private string FilterDescription() =>
+        string.Join(" ", new[] { FilterText.Trim(), SelectedTypeFilter is { } t && t != AnyType ? $"type={t}" : null }.Where(x => !string.IsNullOrEmpty(x)));
 
     /// <summary>Deletes every message here. Azure profiles must type the entity name to confirm.</summary>
     [RelayCommand(CanExecute = nameof(CanChange))]
     private async Task PurgeAsync(CancellationToken cancellationToken)
     {
         var typed = _profile is AzureProfile ? Path.Name : null;
+        var counts = _counts?.Invoke();
+        var known = IsDeadLetter ? counts?.DeadLetter : counts?.Active;
+        var about = known is > 0 ? $"every message (about {known:N0})" : "every message";
         if (!await ConfirmAsync(
                 IsDeadLetter ? $"Purge dead letters of {Path.Name}?" : $"Purge {Path.Name}?",
-                $"Deletes every message in {Where} on {ProfileName}. This can't be undone.",
+                $"Deletes {about} in {Where} on {ProfileName}. This can't be undone. You can stop part-way; what's already deleted stays deleted.",
                 "Purge",
                 typed).ConfigureAwait(true))
         {
             return;
         }
 
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
-            var progress = new Progress<long>(n => Status = $"Purging… {n:N0} deleted");
-            var total = await _messages!.PurgeAsync(Path, SubQueue, progress, cancellationToken).ConfigureAwait(true);
-            Replace([]);
-            Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.";
+            long deleted = 0;
+            var finished = false;
+            var progress = new Progress<long>(n =>
+            {
+                deleted = Math.Max(deleted, n);
+                if (!finished)
+                {
+                    Status = $"Purging… {n:N0} deleted";
+                }
+            });
+            try
+            {
+                var total = await _messages!.PurgeAsync(Path, SubQueue, progress, token).ConfigureAwait(true);
+                finished = true;
+                Replace([]);
+                Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.";
+            }
+            catch (OperationCanceledException)
+            {
+                finished = true;
+                Status = $"Purge stopped after {deleted:N0} {Plural(deleted, "message")}.";
+                Replace(await _messages!.PeekAsync(Path, SubQueue, null, PageSize, CancellationToken.None).ConfigureAwait(true));
+            }
+
             await NotifyChangedAsync().ConfigureAwait(true);
-        }, keepStatus: true).ConfigureAwait(true);
+        }, cancellationToken, keepStatus: true).ConfigureAwait(true);
     }
+
+    /// <summary>Stops the running long operation.</summary>
+    [RelayCommand]
+    private void Stop() => _operation?.Cancel();
 
     [RelayCommand]
     private void CheckAll()
@@ -391,9 +762,44 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private Task<bool> ConfirmAsync(string title, string message, string label, string? typed = null) =>
         _dialogs?.ConfirmAsync(title, message, label, typed) ?? Task.FromResult(true);
 
-    private async Task RunAsync(Func<Task> action, bool keepStatus = false, string? busyText = null)
+    /// <summary>Peeks from the start in pages until the end or <see cref="MaxScan"/>.</summary>
+    private async Task<(List<ServiceBusMessageView> Messages, bool Truncated)> ScanAsync(Action<int> progress, CancellationToken cancellationToken)
+    {
+        var all = new List<ServiceBusMessageView>();
+        long? from = null;
+        while (all.Count < MaxScan)
+        {
+            var page = await _messages!.PeekAsync(Path, SubQueue, from, Math.Min(ScanPage, MaxScan - all.Count), cancellationToken).ConfigureAwait(true);
+            if (page.Count == 0)
+            {
+                return (all, false);
+            }
+
+            all.AddRange(page);
+            _catalog?.Record(Path, page);
+            progress(all.Count);
+            from = page.Max(m => m.SequenceNumber) + 1;
+        }
+
+        // Exactly MaxScan read: only truncated if there's more.
+        var next = await _messages!.PeekAsync(Path, SubQueue, from, 1, cancellationToken).ConfigureAwait(true);
+        return (all, next.Count > 0);
+    }
+
+    private Task RunAsync(Func<Task> action, bool keepStatus = false, string? busyText = null) =>
+        RunAsync(_ => action(), CancellationToken.None, keepStatus, busyText, stoppable: false);
+
+    /// <summary>Runs an operation with the busy flag on; long ones can be stopped with <see cref="StopCommand"/>.</summary>
+    private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken, bool keepStatus = false, string? busyText = null, bool stoppable = true)
     {
         IsBusy = true;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (stoppable)
+        {
+            _operation = operation;
+            CanStop = true;
+        }
+
         if (!keepStatus)
         {
             StatusIsError = false;
@@ -406,11 +812,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
         try
         {
-            await action().ConfigureAwait(true);
+            await action(operation.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
-            Status = "Cancelled.";
+            Status = "Stopped.";
         }
 #pragma warning disable CA1031 // Show any service failure inline.
         catch (Exception ex)
@@ -421,10 +827,18 @@ public sealed partial class MessagesViewModel : ViewModelBase
 #pragma warning restore CA1031
         finally
         {
+            if (stoppable)
+            {
+                _operation = null;
+                CanStop = false;
+            }
+
             IsBusy = false;
             IsLoaded = true;
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(HasRows));
+            OnPropertyChanged(nameof(LoadedCount));
+            ExportCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -438,41 +852,94 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     private void Replace(IReadOnlyList<ServiceBusMessageView> page)
     {
-        foreach (var m in Messages)
+        foreach (var m in _all)
         {
             m.PropertyChanged -= OnRowChanged;
         }
 
-        Messages.Clear();
+        _all.Clear();
         foreach (var m in page)
         {
             Add(new MessageRowViewModel(m));
         }
 
         HasMore = page.Count == PageSize;
+        ApplyFilter();
         SelectedMessage = Messages.FirstOrDefault();
-        OnCheckedChanged();
     }
 
     private void Add(MessageRowViewModel row)
     {
         row.PropertyChanged += OnRowChanged;
-        Messages.Add(row);
+        _all.Add(row);
     }
 
     private void Remove(MessageRowViewModel row)
     {
         row.PropertyChanged -= OnRowChanged;
+        _all.Remove(row);
         var index = Messages.IndexOf(row);
         Messages.Remove(row);
         if (SelectedMessage == row || SelectedMessage is null)
         {
-            SelectedMessage = Messages.Count == 0 ? null : Messages[Math.Min(index, Messages.Count - 1)];
+            SelectedMessage = Messages.Count == 0 ? null : Messages[Math.Clamp(index, 0, Messages.Count - 1)];
         }
 
         OnCheckedChanged();
+        OnFilterResultChanged();
+    }
+
+    /// <summary>Rebuilds the visible list from the loaded rows. Hidden rows are unchecked, so actions only touch what's shown.</summary>
+    private void ApplyFilter()
+    {
+        var type = SelectedTypeFilter is { } t && t != AnyType ? t : null;
+        var selected = SelectedMessage;
+        Messages.Clear();
+        foreach (var row in _all)
+        {
+            var visible = _filter.Matches(row.Searchable) && (type is null || row.Envelope?.TypeShortName == type);
+            if (visible)
+            {
+                Messages.Add(row);
+            }
+            else
+            {
+                row.IsChecked = false;
+            }
+        }
+
+        var types = _all.Select(r => r.Envelope?.TypeShortName).Where(n => n is not null).Select(n => n!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (!types.SequenceEqual(TypeFilters.Skip(1)))
+        {
+            var keep = SelectedTypeFilter;
+            TypeFilters = [AnyType, .. types];
+            SelectedTypeFilter = keep is not null && TypeFilters.Contains(keep) ? keep : AnyType;
+        }
+
+        if (selected is not null && Messages.Contains(selected))
+        {
+            SelectedMessage = selected;
+        }
+        else if (selected is not null)
+        {
+            SelectedMessage = Messages.FirstOrDefault();
+        }
+
+        OnCheckedChanged();
+        OnFilterResultChanged();
+    }
+
+    private void OnFilterResultChanged()
+    {
+        OnPropertyChanged(nameof(IsFiltered));
+        OnPropertyChanged(nameof(MatchText));
+        OnPropertyChanged(nameof(NoMatches));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasRows));
+        OnPropertyChanged(nameof(LoadedCount));
+        OnPropertyChanged(nameof(ExportLabel));
+        ResubmitAllCommand.NotifyCanExecuteChanged();
+        ExportCommand.NotifyCanExecuteChanged();
     }
 
     private void OnRowChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -486,8 +953,17 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private void OnCheckedChanged()
     {
         OnPropertyChanged(nameof(CheckedCount));
+        OnPropertyChanged(nameof(NothingChecked));
         OnPropertyChanged(nameof(ResubmitLabel));
+        OnPropertyChanged(nameof(DeleteLabel));
+        OnPropertyChanged(nameof(ResendLabel));
+        OnPropertyChanged(nameof(ExportLabel));
+        OnPropertyChanged(nameof(EditResubmitLabel));
         ResubmitCommand.NotifyCanExecuteChanged();
+        DeleteCheckedCommand.NotifyCanExecuteChanged();
+        EditAndResubmitCommand.NotifyCanExecuteChanged();
+        ResendCommand.NotifyCanExecuteChanged();
+        ExportCommand.NotifyCanExecuteChanged();
     }
 
     private static string Plural(long n, string word) => n == 1 ? word : word + "s";

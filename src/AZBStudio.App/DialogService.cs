@@ -59,4 +59,40 @@ internal sealed class DialogService : IDialogService
         });
         return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }
+
+    public async Task<string?> PickSaveFileAsync(string title, string suggestedName, string filterName, string pattern)
+    {
+        if (Owner is not { } owner)
+        {
+            return null;
+        }
+
+        var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedName,
+            DefaultExtension = Path.GetExtension(pattern).TrimStart('.'),
+            FileTypeChoices = [new FilePickerFileType(filterName) { Patterns = [pattern] }],
+            ShowOverwritePrompt = true,
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    public async Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText)
+    {
+        if (Owner is not { } owner)
+        {
+            return null;
+        }
+
+        return await new PromptWindow(title, message, confirmLabel, initialText).ShowDialog<string?>(owner);
+    }
+
+    public async Task EditMessageAsync(MessageEditorViewModel editor)
+    {
+        if (Owner is { } owner)
+        {
+            await new MessageEditorWindow(editor).ShowDialog(owner);
+        }
+    }
 }

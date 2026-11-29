@@ -29,8 +29,25 @@ public interface IMessageService : IAsyncDisposable
 
     Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default);
 
-    /// <summary>Clones dead-lettered messages back to their source entity, then completes the originals.</summary>
-    Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Clones dead-lettered messages back to their source entity (a subscription's go to its topic), applying
+    /// <paramref name="edit"/> to each copy, then completes the originals. Returns how many were moved;
+    /// <paramref name="progress"/> reports the running count.
+    /// </summary>
+    Task<int> ResubmitAsync(
+        EntityPath path,
+        IReadOnlyList<long> sequenceNumbers,
+        MessageEdit? edit = null,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes the given messages from a sub-queue. Returns how many were found and deleted.</summary>
+    Task<int> DeleteAsync(
+        EntityPath path,
+        SubQueue subQueue,
+        IReadOnlyList<long> sequenceNumbers,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Empties an entity or one of its sub-queues. Reports the running count deleted.</summary>
     Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default);

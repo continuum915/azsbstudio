@@ -294,4 +294,14 @@
     <Setter Property="FontSize" Value="12" />
     <Setter Property="MinHeight" Value="26" />
   </Style>
+
+  <!-- Live counts dashboard -->
+  <Style Selector="Border.dash-row">
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.dash-row.spike-active"><Setter Property="Background" Value="{DynamicResource WarnSoft}" /></Style>
+  <Style Selector="Border.dash-row.spike-dl"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="TextBlock.spike"><Setter Property="Foreground" Value="{DynamicResource Warn}" /><Setter Property="FontWeight" Value="Medium" /></Style>
+  <Style Selector="TextBlock.spike.bad"><Setter Property="Foreground" Value="{DynamicResource Err}" /></Style>
 </Styles>

@@ -3,6 +3,7 @@ using AZBStudio.Core.Entities;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Routing;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -55,8 +56,12 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
                 ? EntityPath.Queue(side.Endpoint)
                 : row.Path;
             Action<string, string>? template = useAsTemplate is null ? null : (type, payload) => useAsTemplate(templateTarget, type, payload);
-            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template);
-            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template);
+            Action<ServiceBusMessageView>? editAndSend = routing is null ? null : ShowInSend;
+            Func<EntityPath, bool>? duplicateDetection = routing is null ? null : p => HasDuplicateDetection(routing.Graph, p);
+            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template,
+                editAndSend, duplicateDetection, () => Row.Counts);
+            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template,
+                editAndSend, duplicateDetection, () => Row.Counts);
         }
 
         _entities = entities;
@@ -143,6 +148,21 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         Routing.ApplyTemplate(messageType, payload);
         SelectedTab = Tabs[0];
     }
+
+    /// <summary>Loads a peeked message into "Routing &amp; send" and switches to it.</summary>
+    public void ShowInSend(ServiceBusMessageView message)
+    {
+        if (Routing is null)
+        {
+            return;
+        }
+
+        Routing.LoadMessage(message);
+        SelectedTab = Tabs[0];
+    }
+
+    internal static bool HasDuplicateDetection(RoutingGraph graph, EntityPath path) =>
+        graph.Find(path)?.Settings is QueueSettings { RequiresDuplicateDetection: true } or TopicSettings { RequiresDuplicateDetection: true };
 
     [RelayCommand]
     private void SelectTab(TabItem? tab)

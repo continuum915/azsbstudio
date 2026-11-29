@@ -8,6 +8,7 @@ using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Services;
+using AZBStudio.Core.Templates;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -138,6 +139,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private readonly IDialogService? _dialogs;
     private readonly Guid _previewMessageId = Guid.NewGuid();
     private readonly Guid _previewConversationId = Guid.NewGuid();
+    private readonly ISendTemplateStore? _templates;
     private string? _lastTemplate;
     private bool _suspend;
 
@@ -149,9 +151,11 @@ public sealed partial class RoutingViewModel : ViewModelBase
         Action<EntityPath>? navigate = null,
         TimeProvider? time = null,
         MessageTypeCatalog? massTransit = null,
-        IDialogService? dialogs = null)
+        IDialogService? dialogs = null,
+        ISendTemplateStore? templates = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        _templates = templates;
         Path = path;
         _graph = graph;
         _messages = messages;
@@ -203,7 +207,11 @@ public sealed partial class RoutingViewModel : ViewModelBase
         }
 
         UpdateMassTransit();
+        TemplatesLoaded = LoadTemplatesAsync();
     }
+
+    /// <summary>The namespace's routing this view was built from.</summary>
+    public RoutingGraph Graph => _graph;
 
     /// <summary>MassTransit's topology in this namespace, as far as names and forwards show it.</summary>
     public MassTransitTopology Topology { get; }
@@ -454,6 +462,224 @@ public sealed partial class RoutingViewModel : ViewModelBase
         {
             ApplyType(value.Urn, value.Template, value);
         }
+    }
+
+    // ---- Saved templates ----
+
+    /// <summary>Saved messages for this send target on this profile.</summary>
+    public ObservableCollection<SendTemplate> Templates { get; } = [];
+
+    public bool HasTemplates => Templates.Count > 0;
+
+    public bool CanSaveTemplates => _templates is not null && _profile is not null;
+
+    /// <summary>Completes once the saved templates are listed (tests await it).</summary>
+    public Task TemplatesLoaded { get; private set; }
+
+    /// <summary>Picking a template puts it in the send panel.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DeleteTemplateCommand))]
+    public partial SendTemplate? SelectedTemplate { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTemplateStatus))]
+    public partial string? TemplateStatus { get; set; }
+
+    public bool HasTemplateStatus => TemplateStatus is not null;
+
+    partial void OnSelectedTemplateChanged(SendTemplate? value)
+    {
+        if (value is not null && !_suspend)
+        {
+            ApplySendTemplate(value);
+            TemplateStatus = $"Loaded template \u201C{value.Name}\u201D.";
+        }
+    }
+
+    private async Task LoadTemplatesAsync(string? select = null)
+    {
+        if (_templates is null || _profile is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var list = await _templates.LoadAsync(_profile.Id, SendTarget.ToString()).ConfigureAwait(true);
+            _suspend = true;
+            try
+            {
+                Templates.Clear();
+                foreach (var t in list)
+                {
+                    Templates.Add(t);
+                }
+
+                SelectedTemplate = select is null ? null : Templates.FirstOrDefault(t => string.Equals(t.Name, select, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                _suspend = false;
+            }
+
+            OnPropertyChanged(nameof(HasTemplates));
+        }
+#pragma warning disable CA1031 // A broken template file shouldn't stop the send panel.
+        catch (Exception ex)
+        {
+            TemplateStatus = $"Couldn't read saved templates: {ex.Message}";
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Saves the send panel as a named template for this target.</summary>
+    [RelayCommand]
+    private async Task SaveTemplateAsync()
+    {
+        if (_templates is null || _profile is null || _dialogs is null)
+        {
+            return;
+        }
+
+        var suggested = SelectedTemplate?.Name
+            ?? (IsMassTransitMode && MessageUrn.TryParse(MessageType, out var urn) ? urn.ShortName : null)
+            ?? (string.IsNullOrWhiteSpace(Subject) ? null : Subject.Trim())
+            ?? $"Template {Templates.Count + 1}";
+        var name = await _dialogs.PromptAsync(
+            "Save template",
+            $"Saves this message for {SendTarget.Name} on {_profile.Name}. A template with the same name is replaced.",
+            "Save",
+            suggested).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        var template = CaptureTemplate(name.Trim());
+        await _templates.SaveAsync(_profile.Id, SendTarget.ToString(), template).ConfigureAwait(true);
+        await LoadTemplatesAsync(template.Name).ConfigureAwait(true);
+        TemplateStatus = $"Saved template \u201C{template.Name}\u201D.";
+    }
+
+    private bool CanDeleteTemplate() => SelectedTemplate is not null && _templates is not null;
+
+    [RelayCommand(CanExecute = nameof(CanDeleteTemplate))]
+    private async Task DeleteTemplateAsync()
+    {
+        if (SelectedTemplate is not { } template || _templates is null || _profile is null)
+        {
+            return;
+        }
+
+        if (_dialogs is not null && !await _dialogs.ConfirmAsync(
+                "Delete template?",
+                $"Deletes the saved template \u201C{template.Name}\u201D for {SendTarget.Name} on {_profile.Name}. Nothing is sent or changed in the namespace.",
+                "Delete template").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        await _templates.DeleteAsync(_profile.Id, SendTarget.ToString(), template.Name).ConfigureAwait(true);
+        await LoadTemplatesAsync().ConfigureAwait(true);
+        TemplateStatus = $"Deleted template \u201C{template.Name}\u201D.";
+    }
+
+    /// <summary>The send panel as a template.</summary>
+    public SendTemplate CaptureTemplate(string name) => new()
+    {
+        Name = name,
+        IsJsonMode = IsJsonMode,
+        Json = IsJsonMode ? Json : null,
+        Subject = NullIfBlank(Subject),
+        CorrelationId = NullIfBlank(CorrelationId),
+        SessionId = NullIfBlank(SessionId),
+        ContentType = NullIfBlank(ContentType),
+        Properties = [.. Properties.Where(p => !string.IsNullOrWhiteSpace(p.Name)).Select(p => new TemplateProperty(p.Name.Trim(), p.Value))],
+        IsMassTransit = IsMassTransitMode,
+        MessageType = IsMassTransitMode ? NullIfBlank(MessageType) : null,
+        Body = Body ?? string.Empty,
+        SavedAt = _time.GetUtcNow(),
+    };
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    /// <summary>Puts a saved template back into the send panel.</summary>
+    public void ApplySendTemplate(SendTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        var wasSuspended = _suspend;
+        _suspend = true;
+        try
+        {
+            IsMassTransitMode = template.IsMassTransit;
+            IsJsonMode = template.IsJsonMode;
+            Subject = template.Subject ?? string.Empty;
+            CorrelationId = template.CorrelationId ?? string.Empty;
+            SessionId = template.SessionId ?? string.Empty;
+            ContentType = template.ContentType ?? string.Empty;
+            Properties.Clear();
+            foreach (var p in template.Properties)
+            {
+                Properties.Add(new TestPropertyRow { Name = p.Name, Value = p.Value });
+            }
+
+            if (Properties.Count == 0)
+            {
+                Properties.Add(new TestPropertyRow());
+            }
+
+            if (template.IsJsonMode)
+            {
+                Json = template.Json ?? string.Empty;
+            }
+
+            MessageType = template.MessageType ?? string.Empty;
+            _lastTemplate = template.Body;
+            Body = template.Body;
+            TemplateOffer = null;
+        }
+        finally
+        {
+            _suspend = wasSuspended;
+        }
+
+        Evaluate();
+        UpdateMassTransit();
+    }
+
+    /// <summary>
+    /// "Edit and send" from a peeked message: the panel takes its body, system properties and application
+    /// properties in plain mode, ready to change and send.
+    /// </summary>
+    public void LoadMessage(ServiceBusMessageView message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var properties = message.ApplicationProperties
+            .Where(p => p.Key is not ("DeadLetterReason" or "DeadLetterErrorDescription"))
+            .OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => new TemplateProperty(p.Key, MessageEditorViewModel.Format(p.Value)))
+            .ToList();
+        ApplySendTemplate(new SendTemplate
+        {
+            Name = string.Empty,
+            Subject = message.Subject,
+            CorrelationId = message.CorrelationId,
+            SessionId = message.SessionId,
+            ContentType = message.ContentType,
+            Properties = properties,
+            Body = MessagesViewModel.PrettyBody(message.Body),
+        });
+        _suspend = true;
+        try
+        {
+            SelectedTemplate = null;
+        }
+        finally
+        {
+            _suspend = false;
+        }
+
+        TemplateStatus = $"Loaded message {message.SequenceNumber.ToString(CultureInfo.InvariantCulture)}. Change what you need, then send.";
     }
 
     [RelayCommand]

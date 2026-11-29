@@ -52,6 +52,35 @@ internal sealed class FakeDialogService : IDialogService
     public string? PickedFile { get; set; }
 
     public Task<string?> PickFileAsync(string title, string filterName, string pattern) => Task.FromResult(PickedFile);
+
+    public string? SaveFile { get; set; }
+
+    public Task<string?> PickSaveFileAsync(string title, string suggestedName, string filterName, string pattern) => Task.FromResult(SaveFile);
+
+    /// <summary>What the next prompt answers; null cancels.</summary>
+    public string? PromptAnswer { get; set; }
+
+    public List<string> Prompts { get; } = [];
+
+    public Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText)
+    {
+        Prompts.Add(initialText);
+        return Task.FromResult(PromptAnswer);
+    }
+
+    /// <summary>Edits the message editor as a user would; leave null to cancel.</summary>
+    public Action<MessageEditorViewModel>? OnEditMessage { get; set; }
+
+    public Task EditMessageAsync(MessageEditorViewModel editor)
+    {
+        if (OnEditMessage is not null)
+        {
+            OnEditMessage(editor);
+            editor.SaveCommand.Execute(null);
+        }
+
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class FakeConnectionService(params EntityDescriptor[] entities) : IConnectionService
@@ -215,13 +244,41 @@ internal sealed class FakeMessageService : IMessageService
         return Task.CompletedTask;
     }
 
-    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    /// <summary>Every resubmit call: the sequence numbers asked for and the edit applied.</summary>
+    public List<(EntityPath Path, IReadOnlyList<long> Sequences, MessageEdit? Edit)> Resubmits { get; } = [];
+
+    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, MessageEdit? edit = null, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
+        Resubmits.Add((path, sequenceNumbers, edit));
         var dlq = Queue(path, SubQueue.DeadLetter);
         var moved = dlq.Where(m => sequenceNumbers.Contains(m.SequenceNumber)).ToList();
         dlq.RemoveAll(moved.Contains);
-        Queue(path).AddRange(moved);
+        var target = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
+        foreach (var m in moved)
+        {
+            var copy = MessageEdit.ToOutgoing(m, edit);
+            Sent.Add((target, copy));
+            Queue(path).Add(m with
+            {
+                Body = copy.Body,
+                Subject = copy.Subject,
+                MessageId = copy.MessageId,
+                CorrelationId = copy.CorrelationId,
+                ContentType = copy.ContentType,
+                DeadLetterReason = null,
+                ApplicationProperties = copy.ApplicationProperties,
+            });
+        }
+
+        progress?.Report(moved.Count);
         return Task.FromResult(moved.Count);
+    }
+
+    public Task<int> DeleteAsync(EntityPath path, SubQueue subQueue, IReadOnlyList<long> sequenceNumbers, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var n = Queue(path, subQueue).RemoveAll(m => sequenceNumbers.Contains(m.SequenceNumber));
+        progress?.Report(n);
+        return Task.FromResult(n);
     }
 
     public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default)

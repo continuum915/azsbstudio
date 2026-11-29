@@ -1,0 +1,125 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:conv="using:AZBStudio.App.Converters"
+             x:Class="AZBStudio.App.Views.DashboardView"
+             x:DataType="vm:DashboardViewModel">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
+            BorderThickness="0,0,0,1" Padding="20,14">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="h1" Text="{Binding Title}" />
+            <TextBlock Classes="muted" TextWrapping="Wrap"
+                       Text="Active, dead-letter and scheduled counts for every queue and subscription, refreshed on a timer. New dead letters and sudden jumps in active messages are highlighted. Click a name to open it." />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="btn sm" Content="Close" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseDashboardCommand}"
+                  VerticalAlignment="Top" />
+        </Grid>
+        <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding EmulatorNote}"
+                   IsVisible="{Binding EmulatorNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+        <!-- Totals -->
+        <WrapPanel ItemSpacing="28" LineSpacing="8">
+          <StackPanel>
+            <TextBlock Text="{Binding TotalActiveText}" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="Active" Classes="muted small" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding TotalDeadLetterText}" FontSize="20" FontWeight="SemiBold" Classes.bad="{Binding HasDeadLetterTotal}" />
+            <TextBlock Classes="muted small">
+              <Run Text="Dead-letter in " /><Run Text="{Binding DeadLetterEntitiesText}" />
+            </TextBlock>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding TotalScheduledText}" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="Scheduled" Classes="muted small" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{Binding SpikeText}" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Warn}" IsVisible="{Binding HasSpikes}" />
+            <TextBlock Text="{Binding SpikeText}" FontSize="20" FontWeight="SemiBold" IsVisible="{Binding !HasSpikes}" />
+            <TextBlock Text="in the last few refreshes" Classes="muted small" />
+          </StackPanel>
+        </WrapPanel>
+
+        <!-- Controls -->
+        <WrapPanel ItemSpacing="8" LineSpacing="6">
+          <TextBox Text="{Binding FilterText}" PlaceholderText="Filter by name" Width="240" />
+          <ComboBox ItemsSource="{x:Static vm:DashboardViewModel.Sorts}" SelectedItem="{Binding SelectedSort}" MinWidth="170" ToolTip.Tip="Sort (spikes always come first)">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:SortChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <ComboBox ItemsSource="{x:Static vm:DashboardViewModel.Intervals}" SelectedItem="{Binding SelectedInterval}" MinWidth="140" ToolTip.Tip="How often to refresh">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RefreshChoice"><TextBlock Text="{Binding Label}" /></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <CheckBox IsChecked="{Binding HideEmpty}" Content="Hide empty" VerticalAlignment="Center" />
+          <Button Classes="btn" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}" />
+          <Button Classes="btn" Content="↻ Refresh now" Command="{Binding RefreshCommand}" />
+          <TextBlock Classes="muted small" Text="{Binding StateText}" VerticalAlignment="Center" />
+          <TextBlock Classes="muted small" Text="{Binding CountText}" VerticalAlignment="Center" />
+        </WrapPanel>
+        <TextBlock Classes="small" Foreground="{DynamicResource Err}" Text="{Binding ErrorText}" TextWrapping="Wrap"
+                   IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer>
+      <StackPanel Margin="20,12,20,28" Spacing="0">
+        <TextBlock Classes="muted" Text="This namespace has no queues or subscriptions." IsVisible="{Binding IsEmptyNamespace}" />
+        <!-- Header -->
+        <Grid ColumnDefinitions="*,90,110,90,90,80,Auto" ColumnSpacing="10" Margin="12,0,12,6" IsVisible="{Binding !IsEmptyNamespace}">
+          <TextBlock Classes="section" Text="Entity" />
+          <TextBlock Grid.Column="1" Classes="section" Text="Active" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="2" Classes="section" Text="Dead-letter" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="3" Classes="section" Text="Scheduled" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="4" Classes="section" Text="Transfer DLQ" HorizontalAlignment="Right" />
+          <TextBlock Grid.Column="5" Classes="section" Text="Trend" />
+        </Grid>
+        <Border Classes="card" Padding="0" IsVisible="{Binding !IsEmptyNamespace}">
+          <ItemsControl ItemsSource="{Binding Rows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:DashboardRowViewModel">
+                <Border Classes="dash-row" Classes.spike-dl="{Binding IsDeadLetterSpike}" Classes.spike-active="{Binding IsActiveSpike}" Padding="12,7">
+                  <Grid ColumnDefinitions="*,90,110,90,90,80,Auto" ColumnSpacing="10">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-sub="{Binding IsSubscription}" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding KindLetter}" />
+                        </Border>
+                        <Button Classes="link" Padding="0" Command="{Binding $parent[UserControl].((vm:DashboardViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
+                          <TextBlock Classes="lname" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        </Button>
+                      </StackPanel>
+                      <TextBlock Classes="small spike" Text="{Binding Spike}" IsVisible="{Binding IsSpike}" Margin="28,0,0,0"
+                                 Classes.bad="{Binding IsDeadLetterSpike}" />
+                      <TextBlock Classes="small" Foreground="{DynamicResource Err}" Text="{Binding Error}" IsVisible="{Binding HasError}"
+                                 TextWrapping="Wrap" Margin="28,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding ActiveText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                      <TextBlock Classes="muted small" Text="{Binding ActiveDeltaText}" HorizontalAlignment="Right" IsVisible="{Binding HasActiveDelta}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding DeadLetterText}" FontWeight="SemiBold" HorizontalAlignment="Right" Classes.bad="{Binding HasDeadLetters}" />
+                      <TextBlock Classes="small bad" Text="{Binding DeadLetterDeltaText}" HorizontalAlignment="Right" IsVisible="{Binding HasDeadLetterDelta}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="3" Text="{Binding ScheduledText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="4" Text="{Binding TransferText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <Panel Grid.Column="5" Width="60" Height="18" VerticalAlignment="Center" ToolTip.Tip="Active (blue) and dead-letter (red) over the last 30 refreshes">
+                      <Path Data="{Binding ActiveSpark, Converter={x:Static conv:LayoutConverters.PathData}}" Stroke="{DynamicResource Accent}" StrokeThickness="1.5" />
+                      <Path Data="{Binding DeadLetterSpark, Converter={x:Static conv:LayoutConverters.PathData}}" Stroke="{DynamicResource Err}" StrokeThickness="1.5" />
+                    </Panel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>
