@@ -18,4 +18,7 @@ public interface IDialogService
 
     /// <summary>Shows the entity editor modally. Check <see cref="EntityEditorViewModel.Saved"/> afterwards.</summary>
     Task EditEntityAsync(EntityEditorViewModel editor);
+
+    /// <summary>Asks for one existing file, e.g. a contracts DLL. Returns its local path, or null when cancelled.</summary>
+    Task<string?> PickFileAsync(string title, string filterName, string pattern);
 }

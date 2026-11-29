@@ -74,6 +74,63 @@ so later changes can tell what they would be undoing.
 - **The emulator and SQL Server licence terms** were accepted only to test in the build sandbox. `emulator/.env` is
   gitignored and `.env.example` ships with `ACCEPT_EULA=N`, so each user accepts the terms themselves.
 
+## MassTransit
+
+- **A "MassTransit" body mode next to "Plain"** in the Routing & send panel. The user types only the payload; Send
+  wraps it in MassTransit's JSON envelope (`messageId`, `correlationId` when set, `conversationId`, `sourceAddress`,
+  `destinationAddress`, `messageType`, `message`, `sentTime`, `headers`, `host`) with content type
+  `application/vnd.masstransit+json`, camelCase names as MassTransit's System.Text.Json serializer writes them.
+  The Service Bus MessageId equals the envelope's `messageId`, as MassTransit sets it. Subject, CorrelationId and
+  application properties stay on the transport message, so the local route test still applies.
+- **Envelope addresses** are `sb://<namespace host>/<entity>`: the emulator host or the Azure namespace host.
+  `sourceAddress` is `sb://<host>/azbstudio`, a sender name only; no response or fault address is set, so faults go
+  to MassTransit's usual fault handling. `headers` is empty. `host` describes AZBStudio, as MassTransit describes the
+  sending process.
+- **Entities MassTransit created open in MassTransit mode** with the type they carry: a message topic's own type, or for
+  a receive endpoint (or its error queue) the types its subscriptions deliver.
+- **Message types come from three sources, most reliable first:** peeked messages (dead letters and error queues
+  included; their payload becomes the template), topic names in MassTransit's default "Namespace/TypeName" form,
+  and an optional contracts DLL. One list merges them per URN, keeping the most reliable source and borrowing a
+  template from a weaker one. The list lives for the connection, and every peek in the app feeds it, as does each
+  MassTransit send (so a hand-corrected type is offered next time).
+- **"Find types in messages"** peeks up to 16 places, 25 messages each: the topic's subscriptions, the endpoint queues
+  they forward to, those queues' dead letters, and their `_error` and `_skipped` queues. Entities that forward are
+  skipped because they can't be read.
+- **A template replaces the payload only when it's untouched** (empty, `{ }` or the last template applied). Otherwise
+  a "Use template" offer appears, so typed work is never overwritten.
+- **Topic-name mapping only follows the default formatter.** Kebab-case names drop the namespace and can't be mapped
+  back to a type, and generic type names aren't guessed. The emulator lowercases entity names (found in live testing),
+  so an all-lowercase "namespace/type" name still maps but is flagged: MassTransit matches types case-sensitively.
+  A peeked message, a contracts DLL or a previous send supplies the real casing, which then replaces the guess.
+- **Topology recognition:** a subscription on a message topic that forwards to a queue, or any subscription named
+  after the queue it forwards to (MassTransit's endpoint subscriptions, allowing for its 50-character shortening), is a
+  consumer subscription. `name_error` and `name_skipped` beside an existing queue are its error and skipped queues.
+  A subscription forwarding one message topic to another is polymorphic publish. Routing cards, "What sends here",
+  the routing map and a banner on each entity say what MassTransit role it has.
+- **Error and skipped queues holding messages are routing problems** (warnings), like dead-letter build-up.
+- **Contracts DLL inspection uses MetadataLoadContext** and never loads the assembly for execution: no module
+  initialiser, static constructor or property getter runs. A test assembly with all three as tripwires proves it.
+  Dependencies resolve from the DLL's folder and the .NET runtime folder; types that need a missing dependency are
+  skipped with a warning. Public classes, records, structs and interfaces outside System, Microsoft and MassTransit
+  namespaces count as messages; consumers, sagas and state machines (anything implementing a MassTransit interface),
+  enums, attributes, exceptions, static classes and open generics don't.
+- **JSON skeletons** use camelCase (or `[JsonPropertyName]`), skip `[JsonIgnore]`, write enums as their first name,
+  Guids as the empty Guid, dates as the load time, numbers as 0, collections as a one-item array and dictionaries as
+  `{}`. Interfaces include inherited properties. Self-references become null and nesting stops at 6 levels.
+- **The contracts DLL is chosen per session**, not saved in the profile, because a build output path is machine
+  specific and goes stale between builds.
+- **MassTransit-aware peek:** an envelope is recognised by its content type, or by a body with a `messageType` URN
+  list and a `message` object. The list shows the type name when there's no Subject, with an "MT" tag. The detail
+  shows the payload (with "Show envelope" for the whole body) and a MassTransit section: type, other implemented types,
+  fault (from `MT-Fault-*` headers), sent time, IDs, addresses, host and envelope headers. Older PascalCase envelopes
+  are read too. XML and BSON envelopes aren't.
+- **"Use as template"** on a peeked MassTransit message opens Routing & send in MassTransit mode with its type and
+  payload. From an error or skipped queue it opens the receive endpoint instead, since that's where a retry goes.
+- **The sample Config.json** has a MassTransit-shaped corner: `Sample.Contracts/OrderSubmitted` and
+  `Sample.Contracts/PaymentCaptured` topics, `order-service` and `notification-service` endpoint queues fed by
+  subscriptions named after them, and their `_error` / `_skipped` queues. `MassTransitEmulatorTests` sends, peeks,
+  faults and dead-letters MassTransit messages against it.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and

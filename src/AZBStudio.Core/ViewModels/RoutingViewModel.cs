@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
@@ -51,9 +52,10 @@ public sealed record RouteRuleLine(string Name, string Kind, string Filter, stri
 /// </summary>
 public sealed partial class RouteCard : ObservableObject
 {
-    public RouteCard(EntityLink entity, IReadOnlyList<RouteRuleLine> rules, IReadOnlyList<HopRow> forward, IReadOnlyList<HopRow> deadLetter, string? emptyText)
+    public RouteCard(EntityLink entity, IReadOnlyList<RouteRuleLine> rules, IReadOnlyList<HopRow> forward, IReadOnlyList<HopRow> deadLetter, string? emptyText, string? massTransitNote = null)
     {
         Entity = entity;
+        MassTransitNote = massTransitNote;
         Rules = rules;
         Forward = forward;
         DeadLetter = deadLetter;
@@ -61,6 +63,11 @@ public sealed partial class RouteCard : ObservableObject
     }
 
     public EntityLink Entity { get; }
+
+    /// <summary>The card's MassTransit role, e.g. "delivers OrderSubmitted to the order-service receive endpoint".</summary>
+    public string? MassTransitNote { get; }
+
+    public bool HasMassTransitNote => MassTransitNote is not null;
 
     public IReadOnlyList<RouteRuleLine> Rules { get; }
 
@@ -127,6 +134,11 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private readonly ConnectionProfile? _profile;
     private readonly Action<EntityPath>? _navigate;
     private readonly TimeProvider _time;
+    private readonly MessageTypeCatalog _catalog;
+    private readonly IDialogService? _dialogs;
+    private readonly Guid _previewMessageId = Guid.NewGuid();
+    private readonly Guid _previewConversationId = Guid.NewGuid();
+    private string? _lastTemplate;
     private bool _suspend;
 
     public RoutingViewModel(
@@ -135,7 +147,9 @@ public sealed partial class RoutingViewModel : ViewModelBase
         IMessageService? messages = null,
         ConnectionProfile? profile = null,
         Action<EntityPath>? navigate = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        MessageTypeCatalog? massTransit = null,
+        IDialogService? dialogs = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         Path = path;
@@ -144,8 +158,12 @@ public sealed partial class RoutingViewModel : ViewModelBase
         _profile = profile;
         _navigate = navigate;
         _time = time ?? TimeProvider.System;
+        _dialogs = dialogs;
+        _catalog = massTransit ?? new MessageTypeCatalog { Topology = new MassTransitTopology(graph) };
+        Topology = _catalog.Topology;
 
         SendTarget = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
+        MassTransitNote = Topology.Describe(path);
         Inbound = BuildInbound();
         Cards = BuildCards();
         Properties.CollectionChanged += (_, e) =>
@@ -163,7 +181,37 @@ public sealed partial class RoutingViewModel : ViewModelBase
             Evaluate();
         };
         Properties.Add(new TestPropertyRow());
+
+        // Entities MassTransit created start in MassTransit mode with the type they carry.
+        RefreshMessageTypes();
+        var preferred = Topology.TypesFor(SendTarget);
+        if (preferred.Count > 0)
+        {
+            _suspend = true;
+            try
+            {
+                IsMassTransitMode = true;
+                var urn = _catalog.Resolve(preferred[0].Value);
+                ApplyType(urn, _catalog.TemplateFor(urn));
+            }
+            finally
+            {
+                _suspend = false;
+            }
+
+            Evaluate();
+        }
+
+        UpdateMassTransit();
     }
+
+    /// <summary>MassTransit's topology in this namespace, as far as names and forwards show it.</summary>
+    public MassTransitTopology Topology { get; }
+
+    /// <summary>This entity's MassTransit role, shown above the routes; null when it has none.</summary>
+    public string? MassTransitNote { get; }
+
+    public bool HasMassTransitNote => MassTransitNote is not null;
 
     public EntityPath Path { get; }
 
@@ -238,6 +286,72 @@ public sealed partial class RoutingViewModel : ViewModelBase
     [ObservableProperty]
     public partial string Body { get; set; } = "{ }";
 
+    // ---- MassTransit ----
+
+    /// <summary>Send the body as a MassTransit message: the typed payload is wrapped in MassTransit's envelope.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPlainBodyMode), nameof(BodyLabel))]
+    public partial bool IsMassTransitMode { get; set; }
+
+    public bool IsPlainBodyMode => !IsMassTransitMode;
+
+    public string BodyLabel => IsMassTransitMode ? "Message (the payload; the envelope is added when sending)" : "Body";
+
+    /// <summary>The message type URN, e.g. "urn:message:Sample.Contracts:OrderSubmitted".</summary>
+    [ObservableProperty]
+    public partial string MessageType { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMassTransitError))]
+    public partial string? MassTransitError { get; set; }
+
+    public bool HasMassTransitError => IsMassTransitMode && MassTransitError is not null;
+
+    /// <summary>Set when the type's casing is only a guess from a lowercased entity name.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMessageTypeWarning))]
+    public partial string? MessageTypeWarning { get; set; }
+
+    public bool HasMessageTypeWarning => IsMassTransitMode && MessageTypeWarning is not null;
+
+    public ObservableCollection<MessageTypeSuggestion> TypeSuggestions { get; } = [];
+
+    public bool HasTypeSuggestions => TypeSuggestions.Count > 0;
+
+    [ObservableProperty]
+    public partial MessageTypeSuggestion? SelectedTypeSuggestion { get; set; }
+
+    /// <summary>A template that wasn't applied because the payload had been edited; offered with a button.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTemplateOffer), nameof(TemplateOfferText))]
+    public partial MessageTypeSuggestion? TemplateOffer { get; set; }
+
+    public bool HasTemplateOffer => TemplateOffer is not null;
+
+    public string TemplateOfferText => TemplateOffer is { } t ? $"Replace the payload with the {t.DisplayName} template ({t.SourceText})" : string.Empty;
+
+    /// <summary>The envelope Send would produce; IDs and sentTime are new on each send.</summary>
+    [ObservableProperty]
+    public partial string EnvelopePreview { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EnvelopePreviewLabel))]
+    public partial bool ShowEnvelopePreview { get; set; }
+
+    public string EnvelopePreviewLabel => ShowEnvelopePreview ? "Hide envelope" : "Show envelope";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDiscoverStatus))]
+    public partial string? DiscoverStatus { get; set; }
+
+    public bool HasDiscoverStatus => DiscoverStatus is not null;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(FindMessageTypesCommand), nameof(LoadContractsCommand))]
+    public partial bool IsDiscovering { get; set; }
+
+    public string? ContractsText => _catalog.ContractsPath is { } p ? $"Contracts: {System.IO.Path.GetFileName(p)}" : null;
+
     // ---- Result ----
 
     [ObservableProperty]
@@ -290,6 +404,362 @@ public sealed partial class RoutingViewModel : ViewModelBase
     partial void OnContentTypeChanged(string value) => Evaluate();
 
     partial void OnJsonChanged(string value) => Evaluate();
+
+    partial void OnBodyChanged(string value) => UpdateMassTransit();
+
+    partial void OnMessageTypeChanged(string value)
+    {
+        // Keep the picker in step with a typed or applied URN.
+        var match = TypeSuggestions.FirstOrDefault(t => string.Equals(t.Urn, value?.Trim(), StringComparison.Ordinal));
+        if (match != SelectedTypeSuggestion)
+        {
+            var wasSuspended = _suspend;
+            _suspend = true;
+            try
+            {
+                SelectedTypeSuggestion = match;
+            }
+            finally
+            {
+                _suspend = wasSuspended;
+            }
+        }
+
+        UpdateMassTransit();
+    }
+
+    partial void OnIsMassTransitModeChanged(bool value)
+    {
+        // Filters can match on ContentType, so the test message shows what MassTransit sends.
+        if (value && (string.IsNullOrWhiteSpace(ContentType) || ContentType == "application/json"))
+        {
+            ContentType = MassTransitEnvelope.ContentType;
+        }
+        else if (!value && ContentType == MassTransitEnvelope.ContentType)
+        {
+            ContentType = "application/json";
+        }
+
+        if (value && string.IsNullOrWhiteSpace(MessageType) && TypeSuggestions.FirstOrDefault() is { } first)
+        {
+            ApplyType(first.Urn, first.Template);
+        }
+
+        UpdateMassTransit();
+    }
+
+    partial void OnSelectedTypeSuggestionChanged(MessageTypeSuggestion? value)
+    {
+        if (value is not null && !_suspend)
+        {
+            ApplyType(value.Urn, value.Template, value);
+        }
+    }
+
+    [RelayCommand]
+    private void UsePlainBody() => IsMassTransitMode = false;
+
+    [RelayCommand]
+    private void UseMassTransit() => IsMassTransitMode = true;
+
+    [RelayCommand]
+    private void ToggleEnvelopePreview() => ShowEnvelopePreview = !ShowEnvelopePreview;
+
+    [RelayCommand]
+    private void AcceptTemplateOffer()
+    {
+        if (TemplateOffer?.Template is { } template)
+        {
+            _lastTemplate = template;
+            Body = template;
+        }
+
+        TemplateOffer = null;
+    }
+
+    /// <summary>
+    /// Switches to MassTransit mode with a type and payload, e.g. from "Use as template" on a peeked message.
+    /// </summary>
+    public void ApplyTemplate(string messageType, string payload)
+    {
+        IsMassTransitMode = true;
+        MessageType = messageType;
+        _lastTemplate = payload;
+        Body = payload;
+        TemplateOffer = null;
+    }
+
+    /// <summary>Reloads the message type list from the catalog (after a peek or a contracts load).</summary>
+    public void RefreshMessageTypes()
+    {
+        var selectedUrn = SelectedTypeSuggestion?.Urn;
+        var suggestions = _catalog.Suggestions(Topology.TypesFor(SendTarget));
+        var wasSuspended = _suspend;
+        _suspend = true;
+        try
+        {
+            TypeSuggestions.Clear();
+            foreach (var s in suggestions)
+            {
+                TypeSuggestions.Add(s);
+            }
+
+            SelectedTypeSuggestion = TypeSuggestions.FirstOrDefault(t => string.Equals(t.Urn, selectedUrn ?? MessageType, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _suspend = wasSuspended;
+        }
+
+        OnPropertyChanged(nameof(HasTypeSuggestions));
+        OnPropertyChanged(nameof(ContractsText));
+
+        // A peeked message or the contracts DLL may now know the real casing of a guessed type.
+        if (MessageType.Length > 0 && !_catalog.IsCaseConfirmed(MessageType) && _catalog.Resolve(MessageType) is var resolved && resolved != MessageType.Trim())
+        {
+            MessageType = resolved;
+        }
+
+        // A template may have arrived for the type in use; apply it if the payload is still untouched.
+        if (MessageType.Length > 0 && _catalog.TemplateFor(MessageType) is { } template && IsUntouchedPayload())
+        {
+            _lastTemplate = template;
+            Body = template;
+        }
+    }
+
+    private bool CanDiscover() => !IsDiscovering;
+
+    /// <summary>
+    /// Peeks the places this entity's messages end up (subscriptions, receive endpoints, their dead letters and
+    /// error queues) and records the MassTransit message types found, with their payloads as templates.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanDiscover))]
+    private async Task FindMessageTypesAsync(CancellationToken cancellationToken)
+    {
+        if (_messages is null)
+        {
+            DiscoverStatus = "Connect to look for message types in peeked messages.";
+            return;
+        }
+
+        IsDiscovering = true;
+        DiscoverStatus = "Peeking messages…";
+        var before = _catalog.PeekedCount;
+        int peeked = 0, envelopes = 0, failed = 0;
+        try
+        {
+            foreach (var (path, subQueue) in DiscoveryTargets().Take(MaxDiscoveryTargets))
+            {
+                try
+                {
+                    var page = await _messages.PeekAsync(path, subQueue, null, DiscoveryPageSize, cancellationToken).ConfigureAwait(true);
+                    peeked += page.Count;
+                    envelopes += _catalog.Record(path, page);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+#pragma warning disable CA1031 // One unreadable entity shouldn't stop the search.
+                catch (Exception)
+                {
+                    failed++;
+                }
+#pragma warning restore CA1031
+            }
+
+            var added = _catalog.PeekedCount - before;
+            DiscoverStatus = envelopes == 0
+                ? $"No MassTransit messages in the {peeked:N0} {(peeked == 1 ? "message" : "messages")} peeked."
+                : $"Read {envelopes:N0} MassTransit {(envelopes == 1 ? "message" : "messages")}; {(added == 0 ? "no new types" : $"{added} new {(added == 1 ? "type" : "types")}")}.";
+            if (failed > 0)
+            {
+                DiscoverStatus += $" {failed} {(failed == 1 ? "entity" : "entities")} couldn't be peeked.";
+            }
+
+            RefreshMessageTypes();
+        }
+        catch (OperationCanceledException)
+        {
+            DiscoverStatus = "Cancelled.";
+        }
+        finally
+        {
+            IsDiscovering = false;
+        }
+    }
+
+    /// <summary>Reads a contracts DLL as metadata (its code never runs) and adds its message types with JSON skeletons.</summary>
+    [RelayCommand(CanExecute = nameof(CanDiscover))]
+    private async Task LoadContractsAsync()
+    {
+        if (_dialogs is null || await _dialogs.PickFileAsync("Choose a contracts DLL", "Assemblies", "*.dll").ConfigureAwait(true) is not { } file)
+        {
+            return;
+        }
+
+        await LoadContractsFromAsync(file).ConfigureAwait(true);
+    }
+
+    /// <summary>Loads contracts from a known path (the command picks one first).</summary>
+    public async Task LoadContractsFromAsync(string file)
+    {
+        IsDiscovering = true;
+        DiscoverStatus = "Reading contracts…";
+        try
+        {
+            var result = await Task.Run(() => ContractsInspector.Inspect(file, _time.GetUtcNow())).ConfigureAwait(true);
+            _catalog.SetContracts(result);
+            DiscoverStatus = $"Found {result.Types.Count} message {(result.Types.Count == 1 ? "type" : "types")} in {System.IO.Path.GetFileName(file)}."
+                + (result.Warnings.Count > 0 ? " " + string.Join(" ", result.Warnings) : string.Empty);
+            RefreshMessageTypes();
+        }
+#pragma warning disable CA1031 // Show any load failure inline.
+        catch (Exception ex)
+        {
+            DiscoverStatus = $"Couldn't read {System.IO.Path.GetFileName(file)}. {ex.Message}";
+        }
+#pragma warning restore CA1031
+        finally
+        {
+            IsDiscovering = false;
+        }
+    }
+
+    private const int MaxDiscoveryTargets = 16;
+
+    private const int DiscoveryPageSize = 25;
+
+    /// <summary>Where messages sent here can be peeked: subscriptions, endpoint queues, dead letters, error queues.</summary>
+    internal IEnumerable<(EntityPath Path, SubQueue SubQueue)> DiscoveryTargets()
+    {
+        var seen = new HashSet<(EntityPath, SubQueue)>();
+        var list = new List<(EntityPath, SubQueue)>();
+
+        void Holder(EntityPath path)
+        {
+            var settings = _graph.Find(path)?.Settings as ReceivableSettings;
+            if (settings is null)
+            {
+                return;
+            }
+
+            if (EntitySettings.NormalizeForwardTarget(settings.ForwardTo) is null && seen.Add((path, SubQueue.None)))
+            {
+                list.Add((path, SubQueue.None));
+            }
+
+            if (EntitySettings.NormalizeForwardTarget(settings.ForwardDeadLetteredMessagesTo) is null && seen.Add((path, SubQueue.DeadLetter)))
+            {
+                list.Add((path, SubQueue.DeadLetter));
+            }
+
+            if (path.Kind == EntityKind.Queue)
+            {
+                foreach (var side in Topology.SideQueuesOf(path.Name))
+                {
+                    Holder(EntityPath.Queue(side.Queue));
+                }
+            }
+        }
+
+        void Queue(string name)
+        {
+            Holder(EntityPath.Queue(name));
+            if (Topology.SideQueue(name) is { } side)
+            {
+                Holder(EntityPath.Queue(side.Endpoint));
+            }
+        }
+
+        if (SendTarget.Kind == EntityKind.Topic)
+        {
+            foreach (var sub in _graph.SubscriptionsOf(SendTarget.Name))
+            {
+                Holder(sub.Path);
+                var chain = _graph.Follow(sub.Path);
+                if (chain.End == ChainEnd.Holds && chain.Hops.Count > 0 && _graph.FindTopLevelPath(chain.Hops[^1]) is { Kind: EntityKind.Queue } q)
+                {
+                    Queue(q.Name);
+                }
+            }
+        }
+        else if (SendTarget.Kind == EntityKind.Queue)
+        {
+            Queue(SendTarget.Name);
+        }
+
+        return list;
+    }
+
+    private void ApplyType(string urn, string? template, MessageTypeSuggestion? suggestion = null)
+    {
+        MessageType = urn;
+        TemplateOffer = null;
+        if (template is null)
+        {
+            return;
+        }
+
+        if (IsUntouchedPayload())
+        {
+            _lastTemplate = template;
+            Body = template;
+        }
+        else if (template != Body)
+        {
+            TemplateOffer = suggestion ?? TypeSuggestions.FirstOrDefault(t => t.Urn == urn && t.HasTemplate);
+        }
+    }
+
+    private bool IsUntouchedPayload()
+    {
+        var body = (Body ?? string.Empty).Trim();
+        return body.Length == 0 || body is "{ }" or "{}" || body == _lastTemplate?.Trim();
+    }
+
+    /// <summary>Validates the type and payload and refreshes the envelope preview.</summary>
+    private void UpdateMassTransit()
+    {
+        if (_suspend)
+        {
+            return;
+        }
+
+        if (!IsMassTransitMode)
+        {
+            MassTransitError = null;
+            MessageTypeWarning = null;
+            EnvelopePreview = string.Empty;
+            SendCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        MassTransitError = !MessageUrn.TryParse(MessageType, out _)
+            ? "Choose a message type, or type its URN: urn:message:Namespace:TypeName."
+            : MassTransitEnvelope.ValidatePayload(Body);
+        MessageTypeWarning = MassTransitError is null && !_catalog.IsCaseConfirmed(MessageType)
+            ? "This type comes from a lowercase entity name (the emulator lowercases names), so its casing is a guess. MassTransit matches types case-sensitively: use Find types or a contracts DLL, or fix the casing."
+            : null;
+        OnPropertyChanged(nameof(HasMessageTypeWarning));
+        EnvelopePreview = MassTransitError is null
+            ? MassTransitEnvelope.Wrap(Body, EnvelopeFor(_previewMessageId, _previewConversationId))
+            : string.Empty;
+        OnPropertyChanged(nameof(HasMassTransitError));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    private EnvelopeOptions EnvelopeFor(Guid messageId, Guid conversationId) => new()
+    {
+        MessageType = MessageType.Trim(),
+        Host = MassTransitEnvelope.HostFor(_profile),
+        Destination = SendTarget,
+        MessageId = messageId,
+        ConversationId = conversationId,
+        CorrelationId = string.IsNullOrWhiteSpace(CorrelationId) ? null : CorrelationId.Trim(),
+        SentTime = _time.GetUtcNow(),
+    };
 
     private void OnPropertyRowChanged(object? sender, PropertyChangedEventArgs e) => Evaluate();
 
@@ -398,12 +868,12 @@ public sealed partial class RoutingViewModel : ViewModelBase
         SendCommand.NotifyCanExecuteChanged();
     }
 
-    private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null);
+    private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null) && (!IsMassTransitMode || MassTransitError is null);
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync(CancellationToken cancellationToken)
     {
-        if (_messages is null || IsReadOnly || CurrentMessage() is not { } message)
+        if (_messages is null || IsReadOnly || CurrentMessage() is not { } message || (IsMassTransitMode && MassTransitError is not null))
         {
             return;
         }
@@ -417,6 +887,13 @@ public sealed partial class RoutingViewModel : ViewModelBase
             ContentType = string.IsNullOrWhiteSpace(message.ContentType) ? null : message.ContentType,
             ApplicationProperties = message.Properties,
         };
+        string? massTransitId = null;
+        if (IsMassTransitMode)
+        {
+            var options = EnvelopeFor(Guid.NewGuid(), Guid.NewGuid()) with { CorrelationId = message.CorrelationId };
+            outgoing = MassTransitEnvelope.ToOutgoing(Body ?? string.Empty, options, outgoing);
+            massTransitId = options.MessageId.ToString();
+        }
 
         try
         {
@@ -424,7 +901,15 @@ public sealed partial class RoutingViewModel : ViewModelBase
             SendFailed = false;
             await _messages.SendAsync(SendTarget, [outgoing], cancellationToken).ConfigureAwait(true);
             var at = _time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
-            SendStatus = $"Sent to {SendTarget} at {at}. {ResultSummary}.";
+            if (massTransitId is not null)
+            {
+                _catalog.RecordSent(SendTarget, MessageType.Trim(), Body ?? string.Empty, _time.GetUtcNow());
+                RefreshMessageTypes();
+            }
+
+            SendStatus = massTransitId is null
+                ? $"Sent to {SendTarget} at {at}. {ResultSummary}."
+                : $"Sent {MessageUrnShort()} to {SendTarget} at {at} as MassTransit message {massTransitId}. {ResultSummary}.";
         }
         catch (OperationCanceledException)
         {
@@ -439,6 +924,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
         }
 #pragma warning restore CA1031
     }
+
+    private string MessageUrnShort() => MessageUrn.TryParse(MessageType, out var urn) ? urn.ShortName : MessageType;
 
     /// <summary>Fills the test fields in one go (used by tests and by "copy from message" later).</summary>
     public void SetFields(string? subject, params (string Name, string Value)[] properties)
@@ -528,7 +1015,12 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
         foreach (var edge in _graph.Inbound(Path.Name))
         {
-            list.Add(Link(edge.Source, edge.Kind == EdgeKind.DeadLetter ? "forwards its dead letters here" : "forwards here"));
+            var note = edge.Kind == EdgeKind.DeadLetter
+                ? "forwards its dead letters here"
+                : Topology.Consumer(edge.Source) is { Urn: { } urn }
+                    ? $"delivers {urn.ShortName} (MassTransit subscription)"
+                    : "forwards here";
+            list.Add(Link(edge.Source, note));
         }
 
         return list;
@@ -574,7 +1066,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
                 : null;
         }
 
-        return new RouteCard(Link(path), ruleLines, Hops(forward), Hops(deadLetter), empty);
+        return new RouteCard(Link(path), ruleLines, Hops(forward), Hops(deadLetter), empty, path == Path ? null : Topology.Describe(path));
     }
 
     private List<HopRow> Hops(ForwardChain chain)
