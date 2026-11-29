@@ -70,9 +70,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
         IMessageService? messages,
         ConnectionProfile? profile,
         IDialogService? dialogs,
-        Func<Task>? changed = null)
+        Func<Task>? changed = null,
+        string? forwardsTo = null)
     {
         Path = path;
+        ForwardsTo = forwardsTo;
         SubQueue = subQueue;
         _messages = messages;
         _profile = profile;
@@ -85,6 +87,17 @@ public sealed partial class MessagesViewModel : ViewModelBase
     public SubQueue SubQueue { get; }
 
     public bool IsDeadLetter => SubQueue == SubQueue.DeadLetter;
+
+    /// <summary>Set when Service Bus forwards everything arriving here, so nothing can be read.</summary>
+    public string? ForwardsTo { get; }
+
+    public bool IsForwarded => ForwardsTo is not null;
+
+    public bool IsNotForwarded => ForwardsTo is null;
+
+    public string ForwardedText => IsDeadLetter
+        ? $"Dead letters from here are forwarded to {ForwardsTo} as soon as they arrive, so this dead-letter queue is always empty. Look in {ForwardsTo} instead."
+        : $"Messages here are forwarded to {ForwardsTo} as soon as they arrive, so there's nothing to read. Look in {ForwardsTo} instead.";
 
     public bool IsActiveQueue => SubQueue == SubQueue.None;
 
@@ -140,9 +153,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public string ResubmitLabel => CheckedCount > 0 ? $"Resubmit {CheckedCount}" : "Resubmit";
 
-    private bool CanRead() => _messages is not null && !IsBusy;
+    private bool CanRead() => _messages is not null && !IsBusy && !IsForwarded;
 
-    private bool CanChange() => CanModify && !IsBusy;
+    private bool CanChange() => CanModify && !IsBusy && !IsForwarded;
 
     private bool CanResubmit() => CanChange() && IsDeadLetter && CheckedCount > 0;
 

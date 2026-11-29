@@ -52,9 +52,12 @@ public sealed class ServiceBusConnectionService(ServiceBusClientFactory clientFa
     {
         public ConnectionProfile Profile { get; } = profile;
 
-        public IEntityManager Entities { get; } = new AzureEntityManager(admin);
-
         public IMessageService Messages { get; } = new ServiceBusMessageService(messaging);
+
+        // The emulator's runtime properties always report zero, so count by peeking there instead.
+        public IEntityManager Entities { get; } = profile is EmulatorProfile
+            ? new EmulatorCountingEntityManager(new AzureEntityManager(admin), messaging)
+            : new AzureEntityManager(admin);
 
         public async ValueTask DisposeAsync()
         {
