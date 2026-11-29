@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
-using AZBStudio.Core.Routing;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Routing;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
