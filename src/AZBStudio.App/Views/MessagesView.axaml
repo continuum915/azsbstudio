@@ -4,8 +4,11 @@
              x:Class="AZBStudio.App.Views.MessagesView"
              x:DataType="vm:MessagesViewModel">
   <StackPanel Spacing="10">
+    <Border Classes="card" Padding="14,12" IsVisible="{Binding IsForwarded}">
+      <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ForwardedText}" />
+    </Border>
     <!-- Toolbar -->
-    <WrapPanel ItemSpacing="8" LineSpacing="6">
+    <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding IsNotForwarded}">
       <Button Classes="btn" Content="↻ Peek" Command="{Binding PeekCommand}" ToolTip.Tip="Look at messages without locking or removing them" />
       <Button Classes="btn" Content="Load more" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" />
       <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"

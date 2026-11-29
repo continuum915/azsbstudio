@@ -46,8 +46,9 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         Routing = routing;
         if (row.HasCounts && !row.IsRemoved)
         {
-            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None));
-            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None));
+            var receivable = row.Settings as ReceivableSettings;
+            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo);
+            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo);
         }
 
         _entities = entities;

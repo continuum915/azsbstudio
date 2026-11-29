@@ -14,7 +14,7 @@ public static class ErrorMessages
             || all.Contains("actively refused", StringComparison.OrdinalIgnoreCase))
         {
             return profile is EmulatorProfile e
-                ? $"Can't reach the emulator at {e.Host}:{e.ManagementPort}. Is it running? (docker compose up -d in the emulator folder)"
+                ? $"Can't reach the emulator at {e.Host}:{e.ManagementPort}. Is it running? (podman compose up -d or docker compose up -d in the emulator folder)"
                 : "The namespace refused the connection.";
         }
 
@@ -27,6 +27,17 @@ public static class ErrorMessages
         if (all.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase) || all.Contains("401", StringComparison.Ordinal))
         {
             return "Access denied. Check the key, or that your account has a Service Bus data or owner role.";
+        }
+
+        if (all.Contains("Absolute URI must be provided", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The emulator can't list entities whose ForwardTo in Config.json is a bare name. "
+                + "Write forward targets as sb://sbemulatorns.servicebus.onebox.windows-int.net/<name> and restart the emulator.";
+        }
+
+        if (all.Contains("auto-forwarding enabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Messages here are forwarded on as soon as they arrive, so there's nothing to read.";
         }
 
         return FirstLine(exception.Message);

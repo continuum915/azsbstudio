@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Services;
 using Azure;
+using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 
 namespace AZBStudio.ServiceBus;
@@ -80,6 +81,10 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
             };
         }
         catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return null;
+        }
+        catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessagingEntityNotFound)
         {
             return null;
         }

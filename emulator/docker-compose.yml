@@ -1,5 +1,5 @@
 # Local Azure Service Bus emulator for AZBStudio development.
-# Usage: copy .env.example to .env, read and accept the licence terms there, then `docker compose up -d`.
+# Usage: copy .env.example to .env, read and accept the licence terms there, then `podman compose up -d` (or `docker compose up -d`).
 # Messaging: localhost:5672 (AMQP). Admin API: localhost:5300 (emulator 2.0+).
 name: azbstudio-emulator
 

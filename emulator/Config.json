@@ -4,11 +4,11 @@
       {
         "Name": "sbemulatorns",
         "Queues": [
-          { "Name": "order-commands", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "orders" } },
-          { "Name": "warehouse-eu", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "shipping-notify", "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
-          { "Name": "warehouse-us", "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
-          { "Name": "shipping-notify", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "notifications" } },
-          { "Name": "payments", "Properties": { "MaxDeliveryCount": 3, "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
+          { "Name": "order-commands", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/orders" } },
+          { "Name": "warehouse-eu", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/shipping-notify", "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" } },
+          { "Name": "warehouse-us", "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" } },
+          { "Name": "shipping-notify", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/notifications" } },
+          { "Name": "payments", "Properties": { "MaxDeliveryCount": 3, "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" } },
           { "Name": "ops-deadletters", "Properties": { "MaxDeliveryCount": 10 } }
         ],
         "Topics": [
@@ -18,17 +18,17 @@
             "Subscriptions": [
               {
                 "Name": "eu-warehouse",
-                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "warehouse-eu" },
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/warehouse-eu" },
                 "Rules": [ { "Name": "eu-only", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "region = 'EU'" } } } ]
               },
               {
                 "Name": "us-warehouse",
-                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "warehouse-us" },
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/warehouse-us" },
                 "Rules": [ { "Name": "us-only", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "region = 'US'" } } } ]
               },
               {
                 "Name": "billing",
-                "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "ops-deadletters" },
+                "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" },
                 "Rules": [ { "Name": "placed", "Properties": { "FilterType": "Correlation", "CorrelationFilter": { "Label": "OrderPlaced" } } } ]
               },
               {
