@@ -55,11 +55,11 @@
 
           <TextBlock Grid.Row="4" Text="Forward to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
           <AutoCompleteBox Grid.Row="4" Grid.Column="1" Text="{Binding ForwardTo}" ItemsSource="{Binding ForwardTargets}"
-                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" Watermark="nothing (messages stay here)" IsVisible="{Binding IsReceivable}" />
+                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" PlaceholderText="nothing (messages stay here)" IsVisible="{Binding IsReceivable}" />
 
           <TextBlock Grid.Row="5" Text="Forward dead letters to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
           <AutoCompleteBox Grid.Row="5" Grid.Column="1" Text="{Binding ForwardDeadLetteredTo}" ItemsSource="{Binding ForwardTargets}"
-                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" Watermark="its own dead-letter queue" IsVisible="{Binding IsReceivable}" />
+                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" PlaceholderText="its own dead-letter queue" IsVisible="{Binding IsReceivable}" />
 
           <TextBlock Grid.Row="6" Text="Options" Classes="muted" VerticalAlignment="Top" Margin="0,6,0,0" />
           <StackPanel Grid.Row="6" Grid.Column="1" Spacing="4">

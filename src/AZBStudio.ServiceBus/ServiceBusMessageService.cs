@@ -204,7 +204,16 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             while (emptyRounds < 2)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var deleted = (await receiver.ReceiveMessagesAsync(500, TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false)).Count;
+                int deleted;
+                try
+                {
+                    deleted = (await receiver.ReceiveMessagesAsync(500, TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false)).Count;
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("auto-forwarding", StringComparison.OrdinalIgnoreCase))
+                {
+                    return total; // Forwarded on arrival: nothing is ever held here.
+                }
+
                 emptyRounds = deleted == 0 ? emptyRounds + 1 : 0;
                 total += deleted;
                 progress?.Report(total);

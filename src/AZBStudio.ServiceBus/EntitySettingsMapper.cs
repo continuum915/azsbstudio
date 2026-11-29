@@ -112,7 +112,7 @@ internal static class EntitySettingsMapper
 
         ApplyQueue(s, v => o.DefaultMessageTimeToLive = v, v => o.AutoDeleteOnIdle = v, v => o.LockDuration = v);
         o.EnableBatchedOperations = s.EnableBatchedOperations;
-        o.UserMetadata = s.UserMetadata;
+        o.UserMetadata = s.UserMetadata ?? string.Empty;
         o.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
         o.MaxDeliveryCount = s.MaxDeliveryCount;
         o.ForwardTo = s.ForwardTo;
@@ -124,7 +124,7 @@ internal static class EntitySettingsMapper
     {
         ApplyQueue(s, v => q.DefaultMessageTimeToLive = v, v => q.AutoDeleteOnIdle = v, v => q.LockDuration = v);
         q.EnableBatchedOperations = s.EnableBatchedOperations;
-        q.UserMetadata = s.UserMetadata;
+        q.UserMetadata = s.UserMetadata ?? string.Empty;
         q.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
         q.MaxDeliveryCount = s.MaxDeliveryCount;
         q.ForwardTo = s.ForwardTo;
@@ -143,7 +143,7 @@ internal static class EntitySettingsMapper
             EnablePartitioning = s.EnablePartitioning,
             SupportOrdering = s.SupportOrdering,
             EnableBatchedOperations = s.EnableBatchedOperations,
-            UserMetadata = s.UserMetadata,
+            UserMetadata = s.UserMetadata ?? string.Empty,
         };
         if (s.MaxSizeInMegabytes is { } mb && mb > 0)
         {
@@ -181,7 +181,7 @@ internal static class EntitySettingsMapper
         }
 
         t.EnableBatchedOperations = s.EnableBatchedOperations;
-        t.UserMetadata = s.UserMetadata;
+        t.UserMetadata = s.UserMetadata ?? string.Empty;
         t.SupportOrdering = s.SupportOrdering;
     }
 
@@ -194,7 +194,7 @@ internal static class EntitySettingsMapper
         };
         ApplyQueue(s, v => o.DefaultMessageTimeToLive = v, v => o.AutoDeleteOnIdle = v, v => o.LockDuration = v);
         o.EnableBatchedOperations = s.EnableBatchedOperations;
-        o.UserMetadata = s.UserMetadata;
+        o.UserMetadata = s.UserMetadata ?? string.Empty;
         o.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
         o.MaxDeliveryCount = s.MaxDeliveryCount;
         o.ForwardTo = s.ForwardTo;
@@ -206,7 +206,7 @@ internal static class EntitySettingsMapper
     {
         ApplyQueue(s, v => p.DefaultMessageTimeToLive = v, v => p.AutoDeleteOnIdle = v, v => p.LockDuration = v);
         p.EnableBatchedOperations = s.EnableBatchedOperations;
-        p.UserMetadata = s.UserMetadata;
+        p.UserMetadata = s.UserMetadata ?? string.Empty;
         p.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
         p.EnableDeadLetteringOnFilterEvaluationExceptions = s.DeadLetteringOnFilterEvaluationExceptions;
         p.MaxDeliveryCount = s.MaxDeliveryCount;

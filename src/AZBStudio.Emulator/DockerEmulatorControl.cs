@@ -8,7 +8,7 @@ using Azure.Messaging.ServiceBus.Administration;
 namespace AZBStudio.Emulator;
 
 /// <summary>
-/// Emulator control through the admin API (health, capability probe) and the Docker CLI (restart).
+/// Emulator control through the admin API (health, capability probe) and the Podman or Docker CLI (restart).
 /// </summary>
 public sealed class DockerEmulatorControl(ISecretStore secrets) : IEmulatorControl
 {
@@ -47,7 +47,7 @@ public sealed class DockerEmulatorControl(ISecretStore secrets) : IEmulatorContr
         ArgumentNullException.ThrowIfNull(profile);
         if (string.IsNullOrWhiteSpace(profile.ContainerName))
         {
-            throw new InvalidOperationException($"Profile '{profile.Name}' has no Docker container name.");
+            throw new InvalidOperationException($"Profile '{profile.Name}' has no container name.");
         }
 
         await RunDockerAsync(["restart", profile.ContainerName], cancellationToken).ConfigureAwait(false);
@@ -94,9 +94,57 @@ public sealed class DockerEmulatorControl(ISecretStore secrets) : IEmulatorContr
             ? throw new InvalidOperationException($"Set the Config.json path in the '{profile.Name}' profile first (Edit profile).")
             : profile.ConfigJsonPath;
 
+    private static readonly string[] KnownClis = ["podman", "docker"];
+
+    /// <summary>
+    /// The container CLIs to try, in order. AZBSTUDIO_CONTAINER_CLI picks one explicitly; otherwise
+    /// Podman comes first when it's installed, then Docker.
+    /// </summary>
+    public static IReadOnlyList<string> ContainerClis(Func<string, string?>? getEnv = null, Func<string, bool>? isInstalled = null)
+    {
+        getEnv ??= Environment.GetEnvironmentVariable;
+        isInstalled ??= IsOnPath;
+        if (getEnv("AZBSTUDIO_CONTAINER_CLI") is { Length: > 0 } chosen)
+        {
+            return [chosen];
+        }
+
+        var found = KnownClis.Where(isInstalled).ToList();
+        return found.Count > 0 ? found : ["docker"];
+    }
+
+    private static bool IsOnPath(string command)
+    {
+        var extensions = OperatingSystem.IsWindows()
+            ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';', StringSplitOptions.RemoveEmptyEntries)
+            : [string.Empty];
+        return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(dir => extensions.Any(ext => File.Exists(Path.Combine(dir, command + ext))));
+    }
+
+    /// <summary>Runs the command with each available container CLI until one succeeds.</summary>
     private static async Task RunDockerAsync(IEnumerable<string> arguments, CancellationToken cancellationToken)
     {
-        var startInfo = new ProcessStartInfo("docker")
+        var args = arguments.ToList();
+        var failures = new List<string>();
+        foreach (var cli in ContainerClis())
+        {
+            var error = await RunAsync(cli, args, cancellationToken).ConfigureAwait(false);
+            if (error is null)
+            {
+                return;
+            }
+
+            failures.Add(error);
+        }
+
+        throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
+    }
+
+    private static async Task<string?> RunAsync(string cli, List<string> arguments, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo(cli)
         {
             RedirectStandardError = true,
             RedirectStandardOutput = true,
@@ -107,13 +155,30 @@ public sealed class DockerEmulatorControl(ISecretStore secrets) : IEmulatorContr
             startInfo.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Could not start docker. Is Docker on PATH?");
-        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        if (process.ExitCode != 0)
+        Process? process;
+        try
         {
-            throw new InvalidOperationException($"docker exited with {process.ExitCode}: {(await stderr.ConfigureAwait(false)).Trim()}");
+            process = Process.Start(startInfo);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            process = null;
+        }
+
+        if (process is null)
+        {
+            return $"Could not start {cli}. Install Podman or Docker, or set AZBSTUDIO_CONTAINER_CLI.";
+        }
+
+        using (process)
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            await stdout.ConfigureAwait(false);
+            return process.ExitCode == 0
+                ? null
+                : $"{cli} exited with {process.ExitCode}: {(await stderr.ConfigureAwait(false)).Trim()}";
         }
     }
 }

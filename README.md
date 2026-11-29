@@ -4,7 +4,7 @@ A fast, cross-platform desktop explorer for Azure Service Bus, built with .NET 1
 It treats the local [Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator)
 as a first-class target alongside Azure namespaces, and stays responsive on namespaces with 500+ queues and topics.
 
-> Status: feature-complete for v1 and covered by unit tests; not yet exercised against a live emulator or namespace.
+> Status: feature-complete for v1, covered by unit tests and by integration tests against a live emulator (see below). Not yet exercised against a real Azure namespace.
 
 ## Features
 
@@ -49,16 +49,37 @@ Windows Credential Manager, the macOS login keychain, or the Linux Secret Servic
 
 ## Local emulator
 
-`emulator/` has a Docker Compose file for the Service Bus emulator and SQL Server, plus a `Config.json`
+`emulator/` has a compose file for the Service Bus emulator and SQL Server, plus a `Config.json`
 with a small routing topology (a fan-out topic, forwarding queues and dead-letter targets).
+It works with Podman and Docker:
 
 ```sh
 cd emulator
 cp .env.example .env   # read the licence terms, then set ACCEPT_EULA=Y and a SQL password
-docker compose up -d
+podman compose up -d   # or: docker compose up -d
 ```
 
 The default "Local emulator" profile connects to it as is (messaging on 5672, admin API on 5300).
+
+Restart and Reset in the app run `podman restart` when Podman is installed and fall back to `docker restart`.
+Set `AZBSTUDIO_CONTAINER_CLI` to force one (for example `docker`).
+
+Forward targets in the emulator's `Config.json` must be absolute addresses such as
+`sb://sbemulatorns.servicebus.onebox.windows-int.net/orders`. With a bare name the emulator starts, but its admin API
+fails for that entity. "Save to Config.json" writes the absolute form.
+
+### Integration tests
+
+With the emulator running from `emulator/` (the stock `Config.json`), run:
+
+```sh
+AZBSTUDIO_EMULATOR=1 dotnet test --project tests/AZBStudio.Tests -- --filter-class "*EmulatorIntegrationTests"
+```
+
+They send, peek, receive, settle, resubmit and purge real messages, follow the sample forward chain, create and delete
+entities, and restart the container. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+
+Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 
 ## License
 
