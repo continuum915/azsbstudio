@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A sample MassTransit contracts assembly for ContractsInspector tests. Its module initializer and
+       static constructor set a flag, so the tests can prove inspection never runs its code. -->
+  <PropertyGroup>
+    <RootNamespace>Sample.Contracts</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <!-- Message contracts are conventionally interfaces named after events, without an I prefix;
+         the module initializer is the tripwire. -->
+    <NoWarn>$(NoWarn);CA1715;CA2255;CA1810;CA1724;CA1034</NoWarn>
+  </PropertyGroup>
+</Project>

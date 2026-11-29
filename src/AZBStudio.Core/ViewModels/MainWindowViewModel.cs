@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Secrets;
@@ -44,6 +45,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _emulator = emulator;
         _sync = new EntitySyncService(cache, TimeProvider.System);
         SecretWarning = secretStatus?.Warning;
+        MassTransit = NewCatalog();
         Browser.EntitiesLoaded += (_, _) => RebuildRouting();
         Browser.PropertyChanged += (_, e) =>
         {
@@ -72,6 +74,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// <summary>The namespace's routing, rebuilt from the entity list on every load.</summary>
     public RoutingGraph Routing { get; private set; } = new([]);
 
+    /// <summary>MassTransit message types known for this connection (peeked, from topic names, from a contracts DLL).</summary>
+    public MessageTypeCatalog MassTransit { get; private set; }
+
     /// <summary>The routing map page; open instead of an entity when set.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRoutingMapOpen), nameof(ShowEmptyState), nameof(ShowDetail))]
@@ -96,7 +101,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void OpenRoutingMap()
     {
         Browser.SelectedRow = null;
-        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         RoutingProblemCount = RoutingMap.Problems.Count;
     }
 
@@ -124,7 +129,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void RebuildRouting()
     {
         Routing = new RoutingGraph(LiveDescriptors());
-        var problems = Routing.Problems(CountsFor);
+        MassTransit.Topology = new MassTransitTopology(Routing);
+        var problems = MassTransit.Topology.Problems(Routing, CountsFor);
         var byEntity = problems.GroupBy(p => p.Entity).ToDictionary(g => g.Key, g => string.Join("\n", g.Select(p => p.Message)));
         foreach (var row in Browser.AllRows)
         {
@@ -134,7 +140,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RoutingProblemCount = problems.Count;
         if (RoutingMap is not null)
         {
-            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         }
     }
 
@@ -380,6 +386,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             _connection = await _connectionService.ConnectAsync(profile, cancellationToken).ConfigureAwait(true);
             ConnectedProfile = _connection.Profile;
+            MassTransit = NewCatalog();
+            MassTransit.Topology = new MassTransitTopology(Routing);
             OnPropertyChanged(nameof(StatusRefreshText));
             _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
             _counts.EntityNotFound += OnEntityNotFound;
@@ -517,9 +525,27 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RoutingMap = null;
         var routing = row.IsRemoved || row.IsRule
             ? null
-            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate);
-        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs);
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate);
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
+    }
+
+    /// <summary>Opens an entity's "Routing &amp; send" in MassTransit mode with a peeked message's type and payload.</summary>
+    private void ShowTemplate(EntityPath target, string messageType, string payload)
+    {
+        if (Detail?.Path != target)
+        {
+            Navigate(target);
+        }
+
+        Detail?.ShowTemplate(messageType, payload);
+    }
+
+    private MessageTypeCatalog NewCatalog()
+    {
+        var catalog = new MessageTypeCatalog();
+        catalog.Changed += (_, _) => Detail?.Routing?.RefreshMessageTypes();
+        return catalog;
     }
 
     /// <summary>An operation got "not found": mark the stale entry removed on the spot, as a sync would.</summary>

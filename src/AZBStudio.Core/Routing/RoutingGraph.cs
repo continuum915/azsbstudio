@@ -103,6 +103,9 @@ public sealed class RoutingGraph
 
     public bool Exists(string name) => _topLevel.ContainsKey(name);
 
+    /// <summary>Every queue and topic, in no particular order.</summary>
+    public IEnumerable<EntityDescriptor> TopLevel => _topLevel.Values;
+
     /// <summary>Queue and topic names, sorted, for forward-target suggestions.</summary>
     public IReadOnlyList<string> TopLevelNames => [.. _topLevel.Keys.Order(StringComparer.OrdinalIgnoreCase)];
 

@@ -8,6 +8,8 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <!-- Reads contracts assemblies as metadata only; their code is never loaded or run. -->
+    <PackageReference Include="System.Reflection.MetadataLoadContext" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="AZBStudio.Tests" />

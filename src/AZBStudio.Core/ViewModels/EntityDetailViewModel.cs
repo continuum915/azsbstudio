@@ -1,5 +1,6 @@
 using System.Globalization;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Services;
@@ -39,7 +40,9 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         ConnectionProfile? profile = null,
         RoutingViewModel? routing = null,
         IMessageService? messages = null,
-        IDialogService? dialogs = null)
+        IDialogService? dialogs = null,
+        MessageTypeCatalog? massTransit = null,
+        Action<EntityPath, string, string>? useAsTemplate = null)
     {
         ArgumentNullException.ThrowIfNull(row);
         Row = row;
@@ -47,8 +50,13 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         if (row.HasCounts && !row.IsRemoved)
         {
             var receivable = row.Settings as ReceivableSettings;
-            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo);
-            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo);
+            // "Use as template" sends from where the message belongs: an error queue's messages go back to its endpoint.
+            var templateTarget = routing?.Topology.SideQueue(row.Path.Name) is { } side && row.Kind == EntityKind.Queue
+                ? EntityPath.Queue(side.Endpoint)
+                : row.Path;
+            Action<string, string>? template = useAsTemplate is null ? null : (type, payload) => useAsTemplate(templateTarget, type, payload);
+            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template);
+            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template);
         }
 
         _entities = entities;
@@ -123,6 +131,18 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
 
     [ObservableProperty]
     public partial string? StatsError { get; set; }
+
+    /// <summary>Puts a MassTransit type and payload into "Routing &amp; send" and switches to it.</summary>
+    public void ShowTemplate(string messageType, string payload)
+    {
+        if (Routing is null)
+        {
+            return;
+        }
+
+        Routing.ApplyTemplate(messageType, payload);
+        SelectedTab = Tabs[0];
+    }
 
     [RelayCommand]
     private void SelectTab(TabItem? tab)
