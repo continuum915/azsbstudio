@@ -1,0 +1,59 @@
+{
+  "UserConfig": {
+    "Namespaces": [
+      {
+        "Name": "sbemulatorns",
+        "Queues": [
+          { "Name": "order-commands", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "orders" } },
+          { "Name": "warehouse-eu", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "shipping-notify", "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
+          { "Name": "warehouse-us", "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
+          { "Name": "shipping-notify", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "notifications" } },
+          { "Name": "payments", "Properties": { "MaxDeliveryCount": 3, "ForwardDeadLetteredMessagesTo": "ops-deadletters" } },
+          { "Name": "ops-deadletters", "Properties": { "MaxDeliveryCount": 10 } }
+        ],
+        "Topics": [
+          {
+            "Name": "orders",
+            "Properties": { "DefaultMessageTimeToLive": "PT1H" },
+            "Subscriptions": [
+              {
+                "Name": "eu-warehouse",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "warehouse-eu" },
+                "Rules": [ { "Name": "eu-only", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "region = 'EU'" } } } ]
+              },
+              {
+                "Name": "us-warehouse",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "warehouse-us" },
+                "Rules": [ { "Name": "us-only", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "region = 'US'" } } } ]
+              },
+              {
+                "Name": "billing",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "ops-deadletters" },
+                "Rules": [ { "Name": "placed", "Properties": { "FilterType": "Correlation", "CorrelationFilter": { "Label": "OrderPlaced" } } } ]
+              },
+              {
+                "Name": "big-orders",
+                "Properties": { "MaxDeliveryCount": 5 },
+                "Rules": [ { "Name": "over-300", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "total > 300" }, "Action": { "SqlExpression": "SET priority = 'high'" } } } ]
+              },
+              { "Name": "audit", "Properties": { "MaxDeliveryCount": 10 } }
+            ]
+          },
+          {
+            "Name": "notifications",
+            "Properties": { "DefaultMessageTimeToLive": "PT1H" },
+            "Subscriptions": [
+              { "Name": "email", "Properties": { "MaxDeliveryCount": 5 } },
+              {
+                "Name": "sms",
+                "Properties": { "MaxDeliveryCount": 5 },
+                "Rules": [ { "Name": "urgent", "Properties": { "FilterType": "Correlation", "CorrelationFilter": { "Properties": { "channel": "sms" } } } } ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Logging": { "Type": "File" }
+  }
+}

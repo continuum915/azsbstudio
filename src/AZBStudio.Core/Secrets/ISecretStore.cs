@@ -1,4 +1,4 @@
-namespace AZBStudio.Core.Profiles;
+namespace AZBStudio.Core.Secrets;
 
 /// <summary>
 /// OS secret store (Windows Credential Manager, macOS Keychain, libsecret on Linux).

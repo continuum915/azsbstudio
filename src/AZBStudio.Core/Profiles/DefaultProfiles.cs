@@ -1,3 +1,4 @@
+using AZBStudio.Core.Secrets;
 namespace AZBStudio.Core.Profiles;
 
 /// <summary>First-run defaults, so a fresh install can talk to a local emulator straight away.</summary>

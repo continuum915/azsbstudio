@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using Azure.Messaging.ServiceBus.Administration;
 
