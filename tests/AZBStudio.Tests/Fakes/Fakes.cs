@@ -150,15 +150,45 @@ internal sealed class FakeMessageService : IMessageService
 {
     public List<(EntityPath Path, OutgoingMessage Message)> Sent { get; } = [];
 
+    public Dictionary<(EntityPath, SubQueue), List<ServiceBusMessageView>> Store { get; } = [];
+
+    public List<(long Sequence, SettleAction Action)> Settled { get; } = [];
+
     public Exception? SendError { get; set; }
 
+    public List<ServiceBusMessageView> Queue(EntityPath path, SubQueue subQueue = SubQueue.None)
+    {
+        if (!Store.TryGetValue((path, subQueue), out var list))
+        {
+            Store[(path, subQueue)] = list = [];
+        }
+
+        return list;
+    }
+
+    public static ServiceBusMessageView Message(long seq, string? subject = null, string body = "{}", string? reason = null) =>
+        new(seq, $"m{seq}", null, null, subject, "application/json", DateTimeOffset.UnixEpoch.AddMinutes(seq), null, 1, reason, null,
+            new Dictionary<string, object?>(), System.Text.Encoding.UTF8.GetBytes(body));
+
     public Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(EntityPath path, SubQueue subQueue, long? fromSequenceNumber, int maxMessages, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([]);
+        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([.. Queue(path, subQueue).Where(m => m.SequenceNumber >= (fromSequenceNumber ?? 0)).Take(maxMessages)]);
 
     public Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(EntityPath path, SubQueue subQueue, ReceiveMode mode, int maxMessages, TimeSpan maxWait, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([]);
+        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([.. Queue(path, subQueue).Take(maxMessages).Select(m => m with { LockToken = $"lock-{m.SequenceNumber}" })]);
 
-    public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default)
+    {
+        Settled.Add((message.SequenceNumber, action));
+        if (action is SettleAction.Complete or SettleAction.DeadLetter)
+        {
+            foreach (var list in Store.Values)
+            {
+                list.RemoveAll(m => m.SequenceNumber == message.SequenceNumber);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 
     public Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default)
     {
@@ -171,9 +201,22 @@ internal sealed class FakeMessageService : IMessageService
         return Task.CompletedTask;
     }
 
-    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    {
+        var dlq = Queue(path, SubQueue.DeadLetter);
+        var moved = dlq.Where(m => sequenceNumbers.Contains(m.SequenceNumber)).ToList();
+        dlq.RemoveAll(moved.Contains);
+        Queue(path).AddRange(moved);
+        return Task.FromResult(moved.Count);
+    }
 
-    public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default) => Task.FromResult(0L);
+    public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var list = Queue(path, subQueue);
+        long n = list.Count;
+        list.Clear();
+        return Task.FromResult(n);
+    }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

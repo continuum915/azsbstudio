@@ -278,6 +278,14 @@
   <Style Selector="Button.btn:disabled">
     <Setter Property="Opacity" Value="0.5" />
   </Style>
+  <Style Selector="ListBox.msgs ListBoxItem">
+    <Setter Property="Padding" Value="12,4" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="ListBox.msgs ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Sel}" />
+  </Style>
   <Style Selector="ToggleButton.seg">
     <Setter Property="Padding" Value="10,4" />
     <Setter Property="FontSize" Value="12" />
