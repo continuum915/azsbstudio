@@ -1,0 +1,20 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+insert_final_newline = true
+charset = utf-8
+
+[*.{csproj,props,targets,slnx,axaml,xml,json,yml,yaml}]
+indent_size = 2
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+
+# Service Bus vocabulary uses "Queue" in type names (SubQueue, Queue paths).
+dotnet_diagnostic.CA1711.severity = none
+# ConfigureAwait is not required in an app; view models need the UI context anyway.
+dotnet_diagnostic.CA2007.severity = none
