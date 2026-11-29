@@ -1,5 +1,7 @@
 using AZBStudio.App.Views;
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.ViewModels;
 using AZBStudio.Emulator;
@@ -14,12 +16,15 @@ internal static class ServiceCollectionExtensions
     {
         services.AddSingleton<IProfileStore>(_ => new JsonProfileStore(AppPaths.ProfilesFile));
 
-        // TODO(M1): replace with OS secret stores (Credential Manager, Keychain, libsecret).
-        services.AddSingleton<ISecretStore, InMemorySecretStore>();
+        var secrets = SecretStoreFactory.Create(out var warning);
+        services.AddSingleton(secrets);
+        services.AddSingleton(new SecretStoreStatus(warning));
 
+        services.AddSingleton<IEntityCache>(_ => new SqliteEntityCache(AppPaths.EntityCacheFile));
         services.AddSingleton<ServiceBusClientFactory>();
         services.AddSingleton<IConnectionService, ServiceBusConnectionService>();
         services.AddSingleton<IEmulatorControl, DockerEmulatorControl>();
+        services.AddSingleton<IDialogService, DialogService>();
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

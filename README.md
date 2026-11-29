@@ -4,13 +4,15 @@ A fast, cross-platform desktop explorer for Azure Service Bus, built with .NET 1
 It treats the local [Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator)
 as a first-class target alongside Azure namespaces, and stays responsive on namespaces with 500+ queues and topics.
 
-> Status: early scaffold. The shell, profile model and service contracts are in place; features land milestone by milestone.
+> Status: feature-complete for v1 and covered by unit tests; not yet exercised against a live emulator or namespace.
 
-## Planned for v1
+## Features
 
 - Connection profiles for the local emulator and Azure (connection string or Entra ID), with secrets in the OS secret store.
 - Instant entity tree from a per-profile SQLite cache, reconciled in the background; removed entities stay greyed out and a 7-day "Recently removed" filter offers one-click recreate.
-- Search as you type (Ctrl+K), live counts for visible rows only.
+- Search as you type (Ctrl+K) over names, rule filters and forward targets; live counts for visible rows only.
+- Routing first: every entity opens on "Routing & send", showing what forwards into it, each subscription's filters and forward chain (up to the 4-hop limit, loops flagged), and dead-letter targets. A test message is evaluated locally against every SQL and correlation filter as you type ("Lands in 3 places", or why a subscription doesn't match), and Send sits in the same card.
+- A namespace routing map with a "Routing problems" list: forwards to deleted entities, loops, subscriptions that can never receive, and dead-letter build-up.
 - Peek, send, receive, resubmit and purge, including dead-letter queues.
 - Create, edit and delete queues, topics, subscriptions and rules, on the emulator too (admin API in emulator 2.0+), with "Save to Config.json" so emulator changes survive restarts.
 
@@ -19,7 +21,7 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 | Project | Purpose |
 | --- | --- |
 | `src/AZBStudio.App` | Avalonia views, styles, startup and dependency injection |
-| `src/AZBStudio.Core` | View models, entity index and search, profile model, service interfaces. No Avalonia or Azure references |
+| `src/AZBStudio.Core` | View models, entity index and search, routing engine (SQL filter evaluator, forward chains, route test), profile model, service interfaces. No Avalonia or Azure references |
 | `src/AZBStudio.ServiceBus` | Azure SDK adapters (`IEntityManager`, `IMessageService`, connections) |
 | `src/AZBStudio.Emulator` | Emulator `Config.json` reader and writer, container restart, health check |
 | `tests/AZBStudio.Tests` | Unit tests (xUnit v3) |
@@ -38,6 +40,25 @@ dotnet run --project src/AZBStudio.App
 
 On first launch the app adds a "Local emulator" profile pointing at `localhost` with the emulator's default key.
 Profiles are stored in `AZBStudio/profiles.json` under your app-data folder.
+
+### Secrets
+
+Keys and connection strings never go into `profiles.json`. They are kept in the OS secret store:
+Windows Credential Manager, the macOS login keychain, or the Linux Secret Service through `secret-tool`
+(install `libsecret-tools`). Without one, AZBStudio keeps secrets in memory and shows a warning.
+
+## Local emulator
+
+`emulator/` has a Docker Compose file for the Service Bus emulator and SQL Server, plus a `Config.json`
+with a small routing topology (a fan-out topic, forwarding queues and dead-letter targets).
+
+```sh
+cd emulator
+cp .env.example .env   # read the licence terms, then set ACCEPT_EULA=Y and a SQL password
+docker compose up -d
+```
+
+The default "Local emulator" profile connects to it as is (messaging on 5672, admin API on 5300).
 
 ## License
 

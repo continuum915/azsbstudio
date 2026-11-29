@@ -1,4 +1,5 @@
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Secrets;
 using Azure.Core;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
@@ -11,6 +12,7 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
 {
     public async Task<(ServiceBusClient Messaging, ServiceBusAdministrationClient Administration)> CreateAsync(
         ConnectionProfile profile,
+        string? secretOverride = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -19,16 +21,16 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
         {
             case EmulatorProfile emulator:
                 {
-                    var key = await RequireSecretAsync(profile, cancellationToken).ConfigureAwait(false);
+                    var key = await RequireSecretAsync(profile, secretOverride, cancellationToken).ConfigureAwait(false);
                     return (
                         new ServiceBusClient(EmulatorConnectionStrings.ForMessaging(emulator, key)),
-                        new ServiceBusAdministrationClient(EmulatorConnectionStrings.ForAdministration(emulator, key)));
+                        new ServiceBusAdministrationClient(EmulatorConnectionStrings.ForAdministration(emulator, key), AdminOptions()));
                 }
 
             case AzureProfile { AuthMode: AzureAuthMode.ConnectionString }:
                 {
-                    var connectionString = await RequireSecretAsync(profile, cancellationToken).ConfigureAwait(false);
-                    return (new ServiceBusClient(connectionString), new ServiceBusAdministrationClient(connectionString));
+                    var connectionString = await RequireSecretAsync(profile, secretOverride, cancellationToken).ConfigureAwait(false);
+                    return (new ServiceBusClient(connectionString), new ServiceBusAdministrationClient(connectionString, AdminOptions()));
                 }
 
             case AzureProfile { AuthMode: AzureAuthMode.EntraId } azure:
@@ -41,12 +43,23 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
                     var credential = CreateCredential(azure);
                     return (
                         new ServiceBusClient(azure.FullyQualifiedNamespace, credential),
-                        new ServiceBusAdministrationClient(azure.FullyQualifiedNamespace, credential));
+                        new ServiceBusAdministrationClient(azure.FullyQualifiedNamespace, credential, AdminOptions()));
                 }
 
             default:
                 throw new NotSupportedException($"Unsupported profile type {profile.GetType().Name}.");
         }
+    }
+
+    /// <summary>Fail fast enough for an interactive app: two retries, short delays.</summary>
+    internal static ServiceBusAdministrationClientOptions AdminOptions()
+    {
+        var options = new ServiceBusAdministrationClientOptions();
+        options.Retry.MaxRetries = 2;
+        options.Retry.Delay = TimeSpan.FromMilliseconds(400);
+        options.Retry.MaxDelay = TimeSpan.FromSeconds(3);
+        options.Retry.NetworkTimeout = TimeSpan.FromSeconds(30);
+        return options;
     }
 
     internal static TokenCredential CreateCredential(AzureProfile profile) => profile.EntraCredential switch
@@ -55,7 +68,8 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
         _ => new InteractiveBrowserCredential(new InteractiveBrowserCredentialOptions { TenantId = profile.TenantId }),
     };
 
-    private async Task<string> RequireSecretAsync(ConnectionProfile profile, CancellationToken cancellationToken) =>
-        await secrets.GetAsync(profile.SecretKey, cancellationToken).ConfigureAwait(false)
+    private async Task<string> RequireSecretAsync(ConnectionProfile profile, string? secretOverride, CancellationToken cancellationToken) =>
+        (string.IsNullOrEmpty(secretOverride) ? null : secretOverride)
+        ?? await secrets.GetAsync(profile.SecretKey, cancellationToken).ConfigureAwait(false)
         ?? throw new InvalidOperationException($"No secret saved for profile '{profile.Name}'.");
 }

@@ -15,7 +15,11 @@ public interface IProfileConnection : IAsyncDisposable
 /// <summary>Opens and tests connections for any profile kind.</summary>
 public interface IConnectionService
 {
-    Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Checks that the profile can reach its namespace. <paramref name="secret"/> overrides the stored
+    /// secret, so an unsaved profile can be tested from the editor.
+    /// </summary>
+    Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, string? secret = null, CancellationToken cancellationToken = default);
 
     Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default);
 }
