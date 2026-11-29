@@ -53,7 +53,7 @@ public static class FilterEvaluator
         var result = evaluator.Test(node);
         return result == true
             ? new FilterResult(FilterOutcome.Match, $"Matches {expression.Trim()}")
-            : new FilterResult(FilterOutcome.NoMatch, Capitalize(evaluator.FailReason ?? $"Doesn't match {expression.Trim()}"));
+            : new FilterResult(FilterOutcome.NoMatch, evaluator.FailReason ?? $"Doesn't match {expression.Trim()}");
     }
 
     public static FilterResult EvaluateCorrelation(CorrelationFilterSettings filter, TestMessage message)
@@ -100,6 +100,4 @@ public static class FilterEvaluator
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString(),
     };
-
-    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 }

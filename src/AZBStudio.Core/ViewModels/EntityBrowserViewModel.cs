@@ -71,6 +71,9 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     /// <summary>Raised after rows are rebuilt, so the counts loader can drop rows that went away.</summary>
     public event EventHandler? RowsRebuilt;
 
+    /// <summary>Raised after <see cref="Load"/> replaces the entity data.</summary>
+    public event EventHandler? EntitiesLoaded;
+
     public IEnumerable<EntityRowViewModel> AllRows => _rows.Values;
 
     public EntityRowViewModel? Find(EntityPath path) => _rows.GetValueOrDefault(path);
@@ -157,6 +160,35 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         EntityCount = _rows.Values.Count(r => !r.IsRemoved);
         RemovedCount = _rows.Values.Count(r => r.IsRemoved);
         Rebuild();
+        EntitiesLoaded?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Selects an entity from elsewhere (a routing link): expands its topic and, if search or a chip
+    /// hides it, clears them. Returns false when the entity isn't known.
+    /// </summary>
+    public bool Reveal(EntityPath path)
+    {
+        if (!_rows.TryGetValue(path, out var row))
+        {
+            return false;
+        }
+
+        if (path.Kind == EntityKind.Subscription)
+        {
+            _expandedTopics.Add(path.Topic!);
+        }
+
+        Rebuild();
+        if (!Rows.Contains(row))
+        {
+            SearchText = string.Empty;
+            Filter = row.IsRemoved ? BrowserFilter.RecentlyRemoved : BrowserFilter.All;
+            Rebuild();
+        }
+
+        SelectedRow = row;
+        return true;
     }
 
     /// <summary>Restores expansion state (e.g. topics expanded last session).</summary>

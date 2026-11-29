@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Routing;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
@@ -40,6 +41,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _cache = cache;
         _sync = new EntitySyncService(cache, TimeProvider.System);
         SecretWarning = secretStatus?.Warning;
+        Browser.EntitiesLoaded += (_, _) => RebuildRouting();
         Browser.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(EntityBrowserViewModel.SelectedRow))
@@ -58,10 +60,79 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     /// <summary>The selected entity's main pane, or null.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection))]
+    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
+
+    /// <summary>The namespace's routing, rebuilt from the entity list on every load.</summary>
+    public RoutingGraph Routing { get; private set; } = new([]);
+
+    /// <summary>The routing map page; open instead of an entity when set.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRoutingMapOpen), nameof(ShowEmptyState), nameof(ShowDetail))]
+    public partial RoutingMapViewModel? RoutingMap { get; set; }
+
+    public bool IsRoutingMapOpen => RoutingMap is not null;
+
+    public bool ShowDetail => Detail is not null && RoutingMap is null;
+
+    public bool ShowEmptyState => Detail is null && RoutingMap is null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRoutingProblems), nameof(RoutingProblemsText))]
+    public partial int RoutingProblemCount { get; set; }
+
+    public bool HasRoutingProblems => RoutingProblemCount > 0;
+
+    public string RoutingProblemsText => RoutingProblemCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
+
+    /// <summary>Opens the routing map (problems first).</summary>
+    [RelayCommand]
+    private void OpenRoutingMap()
+    {
+        Browser.SelectedRow = null;
+        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+        RoutingProblemCount = RoutingMap.Problems.Count;
+    }
+
+    [RelayCommand]
+    private void CloseRoutingMap() => RoutingMap = null;
+
+    /// <summary>Opens an entity from a routing link: selects it in the sidebar.</summary>
+    public void Navigate(EntityPath path)
+    {
+        RoutingMap = null;
+        if (!Browser.Reveal(path))
+        {
+            StatusMessage = $"{path} isn't in this namespace.";
+        }
+    }
+
+    [ObservableProperty]
+    public partial string? StatusMessage { get; set; }
+
+    private IEnumerable<EntityDescriptor> LiveDescriptors() =>
+        Browser.AllRows.Where(r => !r.IsRemoved).Select(r => r.Entity.Descriptor);
+
+    private EntityRuntimeCounts? CountsFor(EntityPath path) => Browser.Find(path)?.Counts;
+
+    private void RebuildRouting()
+    {
+        Routing = new RoutingGraph(LiveDescriptors());
+        var problems = Routing.Problems(CountsFor);
+        var byEntity = problems.GroupBy(p => p.Entity).ToDictionary(g => g.Key, g => string.Join("\n", g.Select(p => p.Message)));
+        foreach (var row in Browser.AllRows)
+        {
+            row.ProblemText = byEntity.GetValueOrDefault(row.Path);
+        }
+
+        RoutingProblemCount = problems.Count;
+        if (RoutingMap is not null)
+        {
+            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate);
+        }
+    }
 
     /// <summary>Set by the window; background count refresh pauses while the window is not focused.</summary>
     public bool IsWindowActive { get; set; } = true;
@@ -437,7 +508,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile);
+        RoutingMap = null;
+        var routing = row.IsRemoved || row.IsRule
+            ? null
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing);
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
 

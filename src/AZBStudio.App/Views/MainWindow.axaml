@@ -16,6 +16,9 @@
     <DataTemplate DataType="vm:EntityDetailViewModel">
       <views:EntityDetailView />
     </DataTemplate>
+    <DataTemplate DataType="vm:RoutingMapViewModel">
+      <views:RoutingMapView />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Window.KeyBindings>
@@ -94,6 +97,17 @@
         <TextBox Grid.Column="2" x:Name="SearchBox" Width="380" Text="{Binding Browser.SearchText}"
                  PlaceholderText="Search entities, rules, forward targets (Ctrl+K)" VerticalAlignment="Center" />
 
+        <Button Grid.Column="3" Classes="btn" Classes.primary="{Binding IsRoutingMapOpen}" HorizontalAlignment="Left"
+                Command="{Binding OpenRoutingMapCommand}" ToolTip.Tip="Every route in this namespace, and what's broken">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Routing map" />
+            <Border Classes="problem-badge" IsVisible="{Binding HasRoutingProblems}" VerticalAlignment="Center"
+                    ToolTip.Tip="Routing problems">
+              <TextBlock Text="{Binding RoutingProblemsText}" />
+            </Border>
+          </StackPanel>
+        </Button>
+
         <TextBlock Grid.Column="4" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
         <Button Grid.Column="5" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
           <StackPanel Orientation="Horizontal" Spacing="6">
@@ -140,6 +154,7 @@
         <TextBlock Text="{Binding StatusEntityText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusRefreshText}" Classes="muted small" />
+        <TextBlock Text="{Binding StatusMessage}" Classes="small" Foreground="{DynamicResource Warn}" />
       </StackPanel>
     </Border>
 
@@ -189,6 +204,7 @@
                       </Border>
                       <Border Classes="tag new" IsVisible="{Binding IsNew}"><TextBlock Text="new" /></Border>
                       <Border Classes="tag del" IsVisible="{Binding IsRemoved}"><TextBlock Text="deleted" /></Border>
+                      <TextBlock Classes="warn-glyph" Text="⚠" IsVisible="{Binding HasProblem}" ToolTip.Tip="{Binding ProblemText}" />
                     </StackPanel>
                     <TextBlock Grid.Column="4" Text="{Binding ActiveCountText}" Classes="cnt" Margin="8,0,0,0" ToolTip.Tip="Active messages" />
                     <TextBlock Grid.Column="5" Text="{Binding DeadLetterCountText}" Classes="cnt bad" Margin="6,0,2,0" ToolTip.Tip="Dead-lettered messages" />
@@ -208,11 +224,12 @@
 
       <!-- Main pane -->
       <Panel Grid.Column="1">
-        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding !HasSelection}">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding ShowEmptyState}">
           <TextBlock Text="Pick an entity" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
           <TextBlock Text="Choose a topic or queue in the sidebar, or press Ctrl+K to search names, rules and forward targets." Classes="muted" HorizontalAlignment="Center" />
         </StackPanel>
-        <ContentControl Content="{Binding Detail}" IsVisible="{Binding HasSelection}" />
+        <ContentControl Content="{Binding Detail}" IsVisible="{Binding ShowDetail}" />
+        <ContentControl Content="{Binding RoutingMap}" IsVisible="{Binding IsRoutingMapOpen}" />
       </Panel>
     </Grid>
   </DockPanel>

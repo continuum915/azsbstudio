@@ -50,6 +50,8 @@ internal sealed class FakeConnectionService(params EntityDescriptor[] entities) 
 
     public FakeEntityManager Entities { get; } = new(entities);
 
+    public FakeMessageService Messages { get; } = new();
+
     public Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, string? secret = null, CancellationToken cancellationToken = default)
     {
         Tests.Add((profile, secret));
@@ -59,15 +61,15 @@ internal sealed class FakeConnectionService(params EntityDescriptor[] entities) 
     public Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
         ConnectError is not null
             ? Task.FromException<IProfileConnection>(ConnectError)
-            : Task.FromResult<IProfileConnection>(new FakeConnection(profile, Entities));
+            : Task.FromResult<IProfileConnection>(new FakeConnection(profile, Entities, Messages));
 
-    private sealed class FakeConnection(ConnectionProfile profile, IEntityManager entities) : IProfileConnection
+    private sealed class FakeConnection(ConnectionProfile profile, IEntityManager entities, IMessageService messages) : IProfileConnection
     {
         public ConnectionProfile Profile { get; } = profile;
 
         public IEntityManager Entities { get; } = entities;
 
-        public IMessageService Messages => throw new NotSupportedException();
+        public IMessageService Messages { get; } = messages;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -142,4 +144,36 @@ internal static class Entities
     public static EntityDescriptor Topic(string name, string settings = "{}") => new(EntityPath.TopicPath(name), settings);
 
     public static EntityDescriptor Sub(string topic, string name, string settings = "{}") => new(EntityPath.SubscriptionPath(topic, name), settings);
+}
+
+internal sealed class FakeMessageService : IMessageService
+{
+    public List<(EntityPath Path, OutgoingMessage Message)> Sent { get; } = [];
+
+    public Exception? SendError { get; set; }
+
+    public Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(EntityPath path, SubQueue subQueue, long? fromSequenceNumber, int maxMessages, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([]);
+
+    public Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(EntityPath path, SubQueue subQueue, ReceiveMode mode, int maxMessages, TimeSpan maxWait, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([]);
+
+    public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    public Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default)
+    {
+        if (SendError is not null)
+        {
+            return Task.FromException(SendError);
+        }
+
+        Sent.AddRange(messages.Select(m => (path, m)));
+        return Task.CompletedTask;
+    }
+
+    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default) => Task.FromResult(0);
+
+    public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default) => Task.FromResult(0L);
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:views="using:AZBStudio.App.Views"
              x:Class="AZBStudio.App.Views.EntityDetailView"
              x:DataType="vm:EntityDetailViewModel">
   <DockPanel>
@@ -65,10 +66,12 @@
     <ScrollViewer>
       <StackPanel Margin="20,16,20,28" Spacing="14">
         <!-- Routing & send -->
-        <Border Classes="card" Padding="14,12" IsVisible="{Binding IsRoutingTab}">
-          <TextBlock Classes="muted" TextWrapping="Wrap"
-                     Text="Routing &amp; send (inbound forwards, where messages go, and a live test message) arrives in the next pull request." />
-        </Border>
+        <Panel IsVisible="{Binding IsRoutingTab}">
+          <Panel IsVisible="{Binding HasRouting}"><views:RoutingView DataContext="{Binding Routing}" /></Panel>
+          <Border Classes="card" Padding="14,12" IsVisible="{Binding !HasRouting}">
+            <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no routing. Its last-known settings are on the Settings tab." />
+          </Border>
+        </Panel>
 
         <!-- Messages / Dead-letter -->
         <Border Classes="card" Padding="14,12" IsVisible="{Binding IsMessagesTab}">

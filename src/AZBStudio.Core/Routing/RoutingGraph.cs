@@ -240,7 +240,10 @@ public sealed class RoutingGraph
             .ThenBy(p => p.Message, StringComparer.Ordinal)];
     }
 
-    internal EntityDescriptor? Find(EntityPath path) => path.Kind switch
+    /// <summary>The path of a queue or topic by name, or null if there's none.</summary>
+    public EntityPath? FindTopLevelPath(string name) => _topLevel.TryGetValue(name, out var e) ? e.Path : null;
+
+    public EntityDescriptor? Find(EntityPath path) => path.Kind switch
     {
         EntityKind.Queue or EntityKind.Topic => _topLevel.GetValueOrDefault(path.Name),
         EntityKind.Subscription => SubscriptionsOf(path.Topic!).FirstOrDefault(s => string.Equals(s.Path.Name, path.Name, StringComparison.OrdinalIgnoreCase)),
