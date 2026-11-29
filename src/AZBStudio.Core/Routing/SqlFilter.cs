@@ -484,121 +484,121 @@ public static class SqlFilter
             switch (node)
             {
                 case SqlNode.OrNode or:
-                {
-                    var l = Test(or.Left);
-                    if (l == true)
                     {
-                        return true;
-                    }
+                        var l = Test(or.Left);
+                        if (l == true)
+                        {
+                            return true;
+                        }
 
-                    var reason = FailReason;
-                    var r = Test(or.Right);
-                    if (r == true)
-                    {
-                        return true;
-                    }
+                        var reason = FailReason;
+                        var r = Test(or.Right);
+                        if (r == true)
+                        {
+                            return true;
+                        }
 
-                    FailReason = reason is null ? FailReason : FailReason is null ? reason : $"{reason}, and {FailReason}";
-                    return l == false && r == false ? false : null;
-                }
+                        FailReason = reason is null ? FailReason : FailReason is null ? reason : $"{reason}, and {FailReason}";
+                        return l == false && r == false ? false : null;
+                    }
 
                 case SqlNode.AndNode and:
-                {
-                    var l = Test(and.Left);
-                    if (l == false)
                     {
-                        return false;
+                        var l = Test(and.Left);
+                        if (l == false)
+                        {
+                            return false;
+                        }
+
+                        var r = Test(and.Right);
+                        return r == false ? false : l == true && r == true ? true : null;
                     }
 
-                    var r = Test(and.Right);
-                    return r == false ? false : l == true && r == true ? true : null;
-                }
-
                 case SqlNode.NotNode not:
-                {
-                    var saved = FailReason;
-                    var v = Test(not.Inner);
-                    FailReason = v == true ? $"NOT ({Describe(not.Inner)}) is false" : saved;
-                    return v is null ? null : !v;
-                }
+                    {
+                        var saved = FailReason;
+                        var v = Test(not.Inner);
+                        FailReason = v == true ? $"NOT ({Describe(not.Inner)}) is false" : saved;
+                        return v is null ? null : !v;
+                    }
 
                 case SqlNode.Compare cmp:
                     return Record(Compare(cmp), cmp);
 
                 case SqlNode.InNode inList:
-                {
-                    var v = Value(inList.Expr);
-                    bool? result;
-                    if (v is null)
                     {
-                        result = null;
-                    }
-                    else
-                    {
-                        var hit = inList.Items.Select(Value).Any(i => Equal(v, i) == true);
-                        result = inList.Negate ? !hit : hit;
-                    }
+                        var v = Value(inList.Expr);
+                        bool? result;
+                        if (v is null)
+                        {
+                            result = null;
+                        }
+                        else
+                        {
+                            var hit = inList.Items.Select(Value).Any(i => Equal(v, i) == true);
+                            result = inList.Negate ? !hit : hit;
+                        }
 
-                    if (result != true)
-                    {
-                        FailReason ??= v is null
-                            ? $"{Describe(inList.Expr)} is not set"
-                            : $"{Describe(inList.Expr)} is {Show(v)}, the rule needs {(inList.Negate ? "none of" : "one of")} {string.Join(", ", inList.Items.Select(Describe))}";
-                    }
+                        if (result != true)
+                        {
+                            FailReason ??= v is null
+                                ? $"{Describe(inList.Expr)} is not set"
+                                : $"{Describe(inList.Expr)} is {Show(v)}, the rule needs {(inList.Negate ? "none of" : "one of")} {string.Join(", ", inList.Items.Select(Describe))}";
+                        }
 
-                    return result;
-                }
+                        return result;
+                    }
 
                 case SqlNode.LikeNode like:
-                {
-                    var v = Value(like.Expr) as string;
-                    var pattern = Value(like.Pattern) as string;
-                    var escape = like.Escape is null ? null : Value(like.Escape) as string;
-                    bool? result = v is null || pattern is null ? null : LikeMatch(v, pattern, escape) != like.Negate;
-                    if (result != true)
                     {
-                        FailReason ??= v is null
-                            ? $"{Describe(like.Expr)} is not set"
-                            : $"{Describe(like.Expr)} is {Show(v)}, which is {(like.Negate ? "like" : "not like")} {Show(pattern)}";
-                    }
+                        var v = Value(like.Expr) as string;
+                        var pattern = Value(like.Pattern) as string;
+                        var escape = like.Escape is null ? null : Value(like.Escape) as string;
+                        bool? result = v is null || pattern is null ? null : LikeMatch(v, pattern, escape) != like.Negate;
+                        if (result != true)
+                        {
+                            FailReason ??= v is null
+                                ? $"{Describe(like.Expr)} is not set"
+                                : $"{Describe(like.Expr)} is {Show(v)}, which is {(like.Negate ? "like" : "not like")} {Show(pattern)}";
+                        }
 
-                    return result;
-                }
+                        return result;
+                    }
 
                 case SqlNode.IsNull isNull:
-                {
-                    var v = Value(isNull.Expr);
-                    var result = (v is null) != isNull.Negate;
-                    if (!result)
                     {
-                        FailReason ??= isNull.Negate ? $"{Describe(isNull.Expr)} is not set" : $"{Describe(isNull.Expr)} is set";
-                    }
+                        var v = Value(isNull.Expr);
+                        var result = (v is null) != isNull.Negate;
+                        if (!result)
+                        {
+                            FailReason ??= isNull.Negate ? $"{Describe(isNull.Expr)} is not set" : $"{Describe(isNull.Expr)} is set";
+                        }
 
-                    return result;
-                }
+                        return result;
+                    }
 
                 case SqlNode.Exists exists:
-                {
-                    var result = Lookup(exists.Target, out _);
-                    if (!result)
                     {
-                        FailReason ??= $"{exists.Target.Display} is not set";
-                    }
+                        var result = Lookup(exists.Target, out _);
+                        if (!result)
+                        {
+                            FailReason ??= $"{exists.Target.Display} is not set";
+                        }
 
-                    return result;
-                }
+                        return result;
+                    }
 
                 case SqlNode.Truthy truthy:
-                {
-                    var v = Value(truthy.Expr);
-                    bool? result = v is bool b ? b : null;
-                    if (result != true)
                     {
-                        FailReason ??= $"{Describe(truthy.Expr)} is not true";
-                    }
+                        var v = Value(truthy.Expr);
+                        bool? result = v is bool b ? b : null;
+                        if (result != true)
+                        {
+                            FailReason ??= $"{Describe(truthy.Expr)} is not true";
+                        }
 
-                    return result;
-                }
+                        return result;
+                    }
 
                 default:
                     throw new SqlFilterException("Unsupported expression.");

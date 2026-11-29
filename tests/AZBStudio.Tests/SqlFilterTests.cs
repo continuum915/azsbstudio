@@ -46,7 +46,8 @@ public class SqlFilterTests
     public void Evaluates_common_filters(string expr, FilterOutcome expected)
     {
         var msg = Msg(("region", "EU"), ("total", 400L), ("name", "Order-1"), ("code", "50%"), ("vip", true), ("odd name", "yes"))
-            with { Subject = "OrderPlaced" };
+            with
+        { Subject = "OrderPlaced" };
 
         Assert.Equal(expected, Eval(expr, msg));
     }
