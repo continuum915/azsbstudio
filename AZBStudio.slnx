@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AZBStudio.Tests/AZBStudio.Tests.csproj" />
+    <Project Path="tests/AZBStudio.Tests.Contracts/AZBStudio.Tests.Contracts.csproj" />
   </Folder>
 </Solution>

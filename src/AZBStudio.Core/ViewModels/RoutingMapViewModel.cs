@@ -1,4 +1,5 @@
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Routing;
 using CommunityToolkit.Mvvm.Input;
 
@@ -36,20 +37,27 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
 {
     private readonly Action<EntityPath>? _navigate;
 
-    public RoutingMapViewModel(RoutingGraph graph, IEnumerable<EntityDescriptor> entities, Func<EntityPath, EntityRuntimeCounts?>? counts = null, Action<EntityPath>? navigate = null)
+    public RoutingMapViewModel(
+        RoutingGraph graph,
+        IEnumerable<EntityDescriptor> entities,
+        Func<EntityPath, EntityRuntimeCounts?>? counts = null,
+        Action<EntityPath>? navigate = null,
+        MassTransitTopology? massTransit = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(entities);
         _navigate = navigate;
+        var mt = massTransit ?? new MassTransitTopology(graph);
+        IsMassTransit = mt.IsDetected;
 
-        Problems = [.. graph.Problems(counts).Select(p => new ProblemRow(Link(p.Entity), p.Message, p.Severity == ProblemSeverity.Error))];
+        Problems = [.. mt.Problems(graph, counts).Select(p => new ProblemRow(Link(p.Entity), p.Message, p.Severity == ProblemSeverity.Error))];
 
         var all = entities.ToList();
         var sections = new List<MapSection>();
         foreach (var topic in all.Where(e => e.Path.Kind == EntityKind.Topic).OrderBy(e => e.Path.Name, StringComparer.OrdinalIgnoreCase))
         {
             var lines = graph.Routes(topic.Path.Name).Select(r => new MapLine(
-                Link(r.Subscription, r.Subscription.Name),
+                Link(r.Subscription, r.Subscription.Name, note: mt.Consumer(r.Subscription) is not null ? "MassTransit consumer" : mt.TopicForwardOf(r.Subscription) is not null ? "MassTransit polymorphic publish" : string.Empty),
                 r.Rules.Count == 0 ? "no rules" : string.Join("  or  ", r.Rules.Select(rule => rule.Filter.Kind switch
                 {
                     FilterKind.True => "all messages",
@@ -58,7 +66,8 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
                 })),
                 Chain(graph, r.Forward),
                 ChainProblem(r.Forward))).ToList();
-            sections.Add(new MapSection(Link(topic.Path), Sources(graph, topic.Path.Name), lines));
+            var topicNote = mt.TypeOfTopic(topic.Path.Name) is { } urn ? $"MassTransit · {urn.ShortName}" : string.Empty;
+            sections.Add(new MapSection(Link(topic.Path, note: topicNote), Sources(graph, topic.Path.Name), lines));
         }
 
         Topics = sections;
@@ -86,13 +95,19 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
                 lines.Add(new MapLine(Link(queue.Path, "dead letters"), string.Empty, Chain(graph, dead), ChainProblem(dead)));
             }
 
-            queues.Add(new MapSection(Link(queue.Path), sources, lines));
+            var queueNote = mt.SideQueue(queue.Path.Name) is { } side
+                ? $"MassTransit {(side.Kind == EndpointQueueKind.Error ? "error" : "skipped")} queue"
+                : mt.IsEndpoint(queue.Path.Name) ? "MassTransit receive endpoint" : string.Empty;
+            queues.Add(new MapSection(Link(queue.Path, note: queueNote), sources, lines));
         }
 
         Queues = queues;
     }
 
     public IReadOnlyList<ProblemRow> Problems { get; }
+
+    /// <summary>The namespace has MassTransit's topology (message-type topics, endpoint subscriptions, error queues).</summary>
+    public bool IsMassTransit { get; }
 
     public bool HasProblems => Problems.Count > 0;
 
