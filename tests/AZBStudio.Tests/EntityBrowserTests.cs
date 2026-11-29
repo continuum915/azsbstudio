@@ -120,6 +120,17 @@ public class EntityBrowserTests
     }
 
     [Fact]
+    public void First_load_into_an_empty_browser_flags_nothing_new()
+    {
+        var browser = new EntityBrowserViewModel();
+        browser.Load(
+            [Cached(EntityPath.Queue("a"), new QueueSettings()), Cached(EntityPath.Queue("b"), new QueueSettings())],
+            new EntityCacheDiff([EntityPath.Queue("a"), EntityPath.Queue("b")], [], []));
+
+        Assert.DoesNotContain(browser.Rows, r => r.IsNew);
+    }
+
+    [Fact]
     public void Settings_round_trip_through_json()
     {
         var json = EuSub.ToJson();

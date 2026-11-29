@@ -112,12 +112,13 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
     /// <summary>
     /// Replaces the data with a fresh cache snapshot in one update, keeping selection and expansion.
-    /// Rows in <paramref name="diff"/>.Added are flagged "new".
+    /// Rows in <paramref name="diff"/>.Added are flagged "new", except on the first load into an empty
+    /// browser, where everything would be new and the flag says nothing.
     /// </summary>
     public void Load(IReadOnlyList<CachedEntity> entities, EntityCacheDiff? diff = null)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var added = diff is null ? [] : diff.Added.ToHashSet();
+        var added = diff is null || _rows.Count == 0 ? [] : diff.Added.ToHashSet();
         var keep = new HashSet<EntityPath>();
 
         foreach (var entity in entities)
