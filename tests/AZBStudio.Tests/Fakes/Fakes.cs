@@ -48,6 +48,10 @@ internal sealed class FakeDialogService : IDialogService
     public Task EditProfileAsync(ProfileEditorViewModel editor) => OnEditProfile?.Invoke(editor) ?? Task.CompletedTask;
 
     public Task EditEntityAsync(EntityEditorViewModel editor) => OnEditEntity?.Invoke(editor) ?? Task.CompletedTask;
+
+    public string? PickedFile { get; set; }
+
+    public Task<string?> PickFileAsync(string title, string filterName, string pattern) => Task.FromResult(PickedFile);
 }
 
 internal sealed class FakeConnectionService(params EntityDescriptor[] entities) : IConnectionService

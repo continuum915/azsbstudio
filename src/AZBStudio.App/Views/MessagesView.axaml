@@ -38,7 +38,8 @@
                 <TextBlock Grid.Column="1" Classes="mono small muted" Text="{Binding SequenceText}" VerticalAlignment="Center" MinWidth="40" />
                 <StackPanel Grid.Column="2" Spacing="1">
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="{Binding Subject}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <Border Classes="tag mt" IsVisible="{Binding IsMassTransit}" ToolTip.Tip="MassTransit message"><TextBlock Text="MT" /></Border>
                     <Border Classes="tag err" IsVisible="{Binding HasDeadLetterReason}"><TextBlock Text="{Binding DeadLetterReason}" /></Border>
                     <Border Classes="tag warn" IsVisible="{Binding IsLocked}"><TextBlock Text="locked" /></Border>
                   </StackPanel>
@@ -65,6 +66,24 @@
       <!-- Detail -->
       <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding HasSelection}">
         <StackPanel Spacing="8">
+          <StackPanel Spacing="8" IsVisible="{Binding IsSelectedMassTransit}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="section" Text="MassTransit" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="btn sm" Content="Use as template" Command="{Binding UseAsTemplateCommand}"
+                      IsVisible="{Binding CanUseAsTemplate}"
+                      ToolTip.Tip="Open Routing &amp; send in MassTransit mode with this message's type and payload" />
+            </Grid>
+            <ItemsControl ItemsSource="{Binding SelectedMassTransit}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:PropertyRow">
+                  <Grid ColumnDefinitions="140,*" Margin="0,2">
+                    <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
           <TextBlock Classes="section" Text="Properties" />
           <ItemsControl ItemsSource="{Binding SelectedProperties}">
             <ItemsControl.ItemTemplate>
@@ -76,7 +95,11 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <TextBlock Classes="section" Text="Body" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="section" Text="{Binding BodyTitle}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="btn ghost sm" Content="{Binding EnvelopeToggleText}" Command="{Binding ToggleEnvelopeCommand}"
+                    IsVisible="{Binding IsSelectedMassTransit}" />
+          </Grid>
           <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8">
             <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
           </Border>

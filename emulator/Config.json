@@ -9,7 +9,12 @@
           { "Name": "warehouse-us", "Properties": { "MaxDeliveryCount": 5, "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" } },
           { "Name": "shipping-notify", "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/notifications" } },
           { "Name": "payments", "Properties": { "MaxDeliveryCount": 3, "ForwardDeadLetteredMessagesTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/ops-deadletters" } },
-          { "Name": "ops-deadletters", "Properties": { "MaxDeliveryCount": 10 } }
+          { "Name": "ops-deadletters", "Properties": { "MaxDeliveryCount": 10 } },
+          { "Name": "order-service", "Properties": { "MaxDeliveryCount": 5 } },
+          { "Name": "order-service_error", "Properties": { "MaxDeliveryCount": 5 } },
+          { "Name": "order-service_skipped", "Properties": { "MaxDeliveryCount": 5 } },
+          { "Name": "notification-service", "Properties": { "MaxDeliveryCount": 5 } },
+          { "Name": "notification-service_error", "Properties": { "MaxDeliveryCount": 5 } }
         ],
         "Topics": [
           {
@@ -48,6 +53,33 @@
                 "Name": "sms",
                 "Properties": { "MaxDeliveryCount": 5 },
                 "Rules": [ { "Name": "urgent", "Properties": { "FilterType": "Correlation", "CorrelationFilter": { "Properties": { "channel": "sms" } } } } ]
+              }
+            ]
+          },
+          {
+            "Name": "Sample.Contracts/OrderSubmitted",
+            "Properties": { "DefaultMessageTimeToLive": "PT1H" },
+            "Subscriptions": [
+              {
+                "Name": "order-service",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/order-service" },
+                "Rules": [ { "Name": "$Default", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "1=1" } } } ]
+              },
+              {
+                "Name": "notification-service",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/notification-service" },
+                "Rules": [ { "Name": "$Default", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "1=1" } } } ]
+              }
+            ]
+          },
+          {
+            "Name": "Sample.Contracts/PaymentCaptured",
+            "Properties": { "DefaultMessageTimeToLive": "PT1H" },
+            "Subscriptions": [
+              {
+                "Name": "order-service",
+                "Properties": { "MaxDeliveryCount": 5, "ForwardTo": "sb://sbemulatorns.servicebus.onebox.windows-int.net/order-service" },
+                "Rules": [ { "Name": "$Default", "Properties": { "FilterType": "Sql", "SqlFilter": { "SqlExpression": "1=1" } } } ]
               }
             ]
           }

@@ -2,11 +2,18 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AZBStudio.Core.ViewModels"
              xmlns:conv="using:AZBStudio.App.Converters"
+             xmlns:mt="using:AZBStudio.Core.MassTransit"
              x:Class="AZBStudio.App.Views.RoutingView"
              x:DataType="vm:RoutingViewModel">
   <Grid ColumnDefinitions="*,16,390">
     <!-- Left: inbound and outbound routes -->
     <StackPanel Grid.Column="0" Spacing="14">
+      <Border Classes="banner mt" CornerRadius="8" IsVisible="{Binding HasMassTransitNote}">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Border Classes="tag mt" VerticalAlignment="Top"><TextBlock Text="MassTransit" /></Border>
+          <TextBlock TextWrapping="Wrap" Text="{Binding MassTransitNote}" VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
       <Border Classes="card" Padding="14,12">
         <StackPanel Spacing="8">
           <TextBlock Classes="section" Text="What sends here" />
@@ -47,6 +54,10 @@
                 </Grid>
                 <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding OutcomeReason}" IsVisible="{Binding HasOutcome}"
                            Foreground="{DynamicResource Muted}" />
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasMassTransitNote}">
+                  <Border Classes="tag mt" VerticalAlignment="Top"><TextBlock Text="MT" /></Border>
+                  <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding MassTransitNote}" VerticalAlignment="Center" MaxWidth="560" />
+                </StackPanel>
 
                 <ItemsControl ItemsSource="{Binding Rules}" IsVisible="{Binding HasRules}">
                   <ItemsControl.ItemTemplate>
@@ -165,8 +176,62 @@
           <TextBlock Classes="muted small" TextWrapping="Wrap" Text="System properties at the top level (Subject, CorrelationId, SessionId…), application properties under ApplicationProperties." />
         </StackPanel>
 
-        <TextBlock Classes="muted small" Text="Body" />
-        <TextBox Text="{Binding Body}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" FontFamily="{DynamicResource MonoFont}" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Classes="section" Text="Body" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <ToggleButton Classes="seg" Content="Plain" IsChecked="{Binding IsPlainBodyMode, Mode=OneWay}" Command="{Binding UsePlainBodyCommand}"
+                          ToolTip.Tip="Send the body exactly as typed" />
+            <ToggleButton Classes="seg" Content="MassTransit" IsChecked="{Binding IsMassTransitMode, Mode=OneWay}" Command="{Binding UseMassTransitCommand}"
+                          ToolTip.Tip="Type only the message; it's wrapped in MassTransit's envelope when sent" />
+          </StackPanel>
+        </Grid>
+
+        <!-- MassTransit: message type -->
+        <StackPanel Spacing="6" IsVisible="{Binding IsMassTransitMode}">
+          <TextBlock Classes="muted small" Text="Message type" />
+          <ComboBox ItemsSource="{Binding TypeSuggestions}" SelectedItem="{Binding SelectedTypeSuggestion}" HorizontalAlignment="Stretch"
+                    PlaceholderText="Pick a known type" IsVisible="{Binding HasTypeSuggestions}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="mt:MessageTypeSuggestion">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="{Binding DisplayName}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="muted small" Text="{Binding SourceText}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBox Text="{Binding MessageType}" PlaceholderText="urn:message:Namespace:TypeName" FontFamily="{DynamicResource MonoFont}" />
+          <TextBlock Classes="small" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Text="{Binding MessageTypeWarning}" IsVisible="{Binding HasMessageTypeWarning}" />
+          <WrapPanel ItemSpacing="6" LineSpacing="6">
+            <Button Classes="btn ghost sm" Content="Find types in messages" Command="{Binding FindMessageTypesCommand}"
+                    ToolTip.Tip="Peek where these messages end up (dead letters and error queues too) and read their MassTransit message types" />
+            <Button Classes="btn ghost sm" Content="Load contracts DLL…" Command="{Binding LoadContractsCommand}"
+                    ToolTip.Tip="Read message types from a contracts assembly. Only its metadata is read; none of its code runs." />
+          </WrapPanel>
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding DiscoverStatus}" IsVisible="{Binding HasDiscoverStatus}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding ContractsText}"
+                     IsVisible="{Binding ContractsText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <Border Classes="banner" CornerRadius="6" IsVisible="{Binding HasTemplateOffer}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding TemplateOfferText}" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Classes="btn sm" Content="Use template" Command="{Binding AcceptTemplateOfferCommand}" />
+            </Grid>
+          </Border>
+          <TextBlock Classes="muted small" Text="{Binding BodyLabel}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TextBox Text="{Binding Body}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="260" FontFamily="{DynamicResource MonoFont}" />
+        <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding MassTransitError}" IsVisible="{Binding HasMassTransitError}" />
+        <StackPanel Spacing="6" IsVisible="{Binding IsMassTransitMode}">
+          <Button Classes="btn ghost sm" Content="{Binding EnvelopePreviewLabel}" Command="{Binding ToggleEnvelopePreviewCommand}" HorizontalAlignment="Left" />
+          <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8" IsVisible="{Binding ShowEnvelopePreview}">
+            <StackPanel Spacing="6">
+              <SelectableTextBlock Classes="mono" Text="{Binding EnvelopePreview}" TextWrapping="Wrap" />
+              <TextBlock Classes="muted small" TextWrapping="Wrap"
+                         Text="Sent as application/vnd.masstransit+json. messageId, conversationId and sentTime are new on each send." />
+            </StackPanel>
+          </Border>
+        </StackPanel>
 
         <!-- Result -->
         <Border Background="{DynamicResource Surface2}" CornerRadius="8" Padding="10,8">

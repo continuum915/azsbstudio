@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform.Storage;
 using AZBStudio.App.Views;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.ViewModels;
@@ -41,5 +42,21 @@ internal sealed class DialogService : IDialogService
         {
             await new EntityEditorWindow(editor).ShowDialog(owner);
         }
+    }
+
+    public async Task<string?> PickFileAsync(string title, string filterName, string pattern)
+    {
+        if (Owner is not { } owner)
+        {
+            return null;
+        }
+
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = [pattern] }],
+        });
+        return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }
 }

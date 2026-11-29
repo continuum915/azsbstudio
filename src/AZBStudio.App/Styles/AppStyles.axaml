@@ -12,7 +12,7 @@
   <Style Selector="TextBlock.small">
     <Setter Property="FontSize" Value="11.5" />
   </Style>
-  <Style Selector="TextBlock.mono">
+  <Style Selector=":is(TextBlock).mono">
     <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
     <Setter Property="FontSize" Value="12" />
   </Style>
@@ -150,6 +150,9 @@
   <Style Selector="Border.tag.rule > TextBlock"><Setter Property="Foreground" Value="{DynamicResource RuleFg}" /></Style>
   <Style Selector="Border.tag.fwd"><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></Style>
   <Style Selector="Border.tag.fwd > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="Border.tag.mt"><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></Style>
+  <Style Selector="Border.tag.mt > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.banner.mt"><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></Style>
   <Style Selector="Border.tag.new"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
   <Style Selector="Border.tag.new > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
   <Style Selector="Border.tag.del"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>

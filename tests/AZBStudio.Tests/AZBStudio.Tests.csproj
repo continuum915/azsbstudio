@@ -13,6 +13,8 @@
     <ProjectReference Include="..\..\src\AZBStudio.Core\AZBStudio.Core.csproj" />
     <ProjectReference Include="..\..\src\AZBStudio.ServiceBus\AZBStudio.ServiceBus.csproj" />
     <ProjectReference Include="..\..\src\AZBStudio.Emulator\AZBStudio.Emulator.csproj" />
+    <!-- Copied next to the tests for ContractsInspector, never used as code: the tests check it's never loaded. -->
+    <ProjectReference Include="..\AZBStudio.Tests.Contracts\AZBStudio.Tests.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

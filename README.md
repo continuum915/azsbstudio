@@ -14,6 +14,10 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 - Routing first: every entity opens on "Routing & send", showing what forwards into it, each subscription's filters and forward chain (up to the 4-hop limit, loops flagged), and dead-letter targets. A test message is evaluated locally against every SQL and correlation filter as you type ("Lands in 3 places", or why a subscription doesn't match), and Send sits in the same card.
 - A namespace routing map with a "Routing problems" list: forwards to deleted entities, loops, subscriptions that can never receive, and dead-letter build-up.
 - Peek, send, receive, resubmit and purge, including dead-letter queues.
+- MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
+  peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
+  with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised
+  in routing.
 - Create, edit and delete queues, topics, subscriptions and rules, on the emulator too (admin API in emulator 2.0+), with "Save to Config.json" so emulator changes survive restarts.
 
 ## Solution layout
@@ -50,7 +54,9 @@ Windows Credential Manager, the macOS login keychain, or the Linux Secret Servic
 ## Local emulator
 
 `emulator/` has a compose file for the Service Bus emulator and SQL Server, plus a `Config.json`
-with a small routing topology (a fan-out topic, forwarding queues and dead-letter targets).
+with a small routing topology (a fan-out topic, forwarding queues and dead-letter targets) and a MassTransit-shaped
+corner (message-type topics, endpoint queues fed by subscriptions, and `_error` / `_skipped` queues). The emulator
+lowercases entity names, so topic-derived MassTransit types are flagged until a message or contracts DLL confirms their casing.
 It works with Podman and Docker:
 
 ```sh
@@ -73,11 +79,12 @@ fails for that entity. "Save to Config.json" writes the absolute form.
 With the emulator running from `emulator/` (the stock `Config.json`), run:
 
 ```sh
-AZBSTUDIO_EMULATOR=1 dotnet test --project tests/AZBStudio.Tests -- --filter-class "*EmulatorIntegrationTests"
+AZBSTUDIO_EMULATOR=1 dotnet test --project tests/AZBStudio.Tests -- --filter-class "*Emulator*"
 ```
 
 They send, peek, receive, settle, resubmit and purge real messages, follow the sample forward chain, create and delete
-entities, and restart the container. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+entities, and restart the container. `MassTransitEmulatorTests` send MassTransit messages through the sample's
+message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 

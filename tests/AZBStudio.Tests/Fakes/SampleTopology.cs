@@ -31,4 +31,19 @@ internal static class SampleTopology
             Rules = [new RuleSettings("sms", new FilterSettings(FilterKind.Correlation) { Correlation = new CorrelationFilterSettings { Properties = [new CorrelationProperty("channel", "sms")] } })],
         }),
     ];
+
+    /// <summary>The MassTransit entities in emulator/Config.json: message topics, endpoint queues, error queues.</summary>
+    public static List<EntityDescriptor> MassTransit() =>
+    [
+        EntityDescriptor.From(EntityPath.TopicPath("Sample.Contracts/OrderSubmitted"), new TopicSettings()),
+        EntityDescriptor.From(EntityPath.SubscriptionPath("Sample.Contracts/OrderSubmitted", "order-service"), new SubscriptionSettings { ForwardTo = "order-service", Rules = [new RuleSettings("$Default", FilterSettings.True)] }),
+        EntityDescriptor.From(EntityPath.SubscriptionPath("Sample.Contracts/OrderSubmitted", "notification-service"), new SubscriptionSettings { ForwardTo = "notification-service", Rules = [new RuleSettings("$Default", FilterSettings.True)] }),
+        EntityDescriptor.From(EntityPath.TopicPath("Sample.Contracts/PaymentCaptured"), new TopicSettings()),
+        EntityDescriptor.From(EntityPath.SubscriptionPath("Sample.Contracts/PaymentCaptured", "order-service"), new SubscriptionSettings { ForwardTo = "order-service", Rules = [new RuleSettings("$Default", FilterSettings.True)] }),
+        EntityDescriptor.From(EntityPath.Queue("order-service"), new QueueSettings()),
+        EntityDescriptor.From(EntityPath.Queue("order-service_error"), new QueueSettings()),
+        EntityDescriptor.From(EntityPath.Queue("order-service_skipped"), new QueueSettings()),
+        EntityDescriptor.From(EntityPath.Queue("notification-service"), new QueueSettings()),
+        EntityDescriptor.From(EntityPath.Queue("notification-service_error"), new QueueSettings()),
+    ];
 }
