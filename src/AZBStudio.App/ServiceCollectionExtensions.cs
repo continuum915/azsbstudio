@@ -3,6 +3,7 @@ using AZBStudio.Core.Cache;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
+using AZBStudio.Core.Templates;
 using AZBStudio.Core.ViewModels;
 using AZBStudio.Emulator;
 using AZBStudio.ServiceBus;
@@ -25,6 +26,7 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton<IConnectionService, ServiceBusConnectionService>();
         services.AddSingleton<IEmulatorControl, DockerEmulatorControl>();
         services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<ISendTemplateStore>(_ => new JsonSendTemplateStore(AppPaths.TemplatesFile));
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

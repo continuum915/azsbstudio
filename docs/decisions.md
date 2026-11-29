@@ -131,6 +131,73 @@ so later changes can tell what they would be undoing.
   subscriptions named after them, and their `_error` / `_skipped` queues. `MassTransitEmulatorTests` sends, peeks,
   faults and dead-letters MassTransit messages against it.
 
+## Dead letters, search, live counts and templates
+
+- **Resubmit has three forms on the Dead-letter tab:** the checked messages as they are, "Edit and resubmit", and
+  "Resubmit all". Copies are sent before the originals are completed, so a failure part-way can leave a duplicate but
+  never loses a message. Sends are batched.
+- **Edit and resubmit, one message:** the dialog shows every field (body, subject, IDs, content type, application
+  properties) and only what changed is applied. An edited property keeps its type (a string stays a string, a number a
+  number); a new one is typed like the send panel's (numbers and true/false become numbers and booleans). A body that
+  claims to be JSON but doesn't parse gets a warning, not a block. Binary bodies are sent unchanged.
+- **Edit and resubmit, several messages:** set or overwrite properties, remove properties by name, and replace the
+  subject, correlation ID, session ID or content type; blank fields keep each message's own value. Bodies can't be
+  changed in bulk, because one body for many different messages is almost never what's wanted.
+- **The editor is the confirmation** for edited resubmits, so it names the target and the profile.
+- **Duplicate detection:** when the target (the queue, or a subscription's topic) has duplicate detection on, resubmit
+  and resend give each copy a new MessageId, and the confirmation says so. Otherwise a copy sent within the detection
+  window would be silently dropped. Without duplicate detection the MessageId is kept, so consumers that de-duplicate
+  still can. The editor has a checkbox to choose either way.
+- **Resubmit all reads up to 5,000 dead letters per run** (peeked first, then moved by sequence number), so copies that
+  fail again and land back in the dead-letter queue are never chased round in a loop. On Azure it needs the entity name
+  typed, like purge.
+- **Finding chosen messages:** the service receives with a lock and keeps the ones it doesn't want locked while it
+  carries on, then abandons them at the end. Abandoning straight away (the old behaviour) makes them available again
+  at once, so the next receive can return the same first batch and a message further back is never reached. An
+  emulator test resubmits two messages beyond the first 250 of 300. The scan stops after three quiet 5-second rounds,
+  because the emulator can pause several seconds between batches (seen in live testing: with 2-second rounds, "Resubmit
+  all" sometimes moved only the first few).
+- **Selective delete and resubmit only work on dead-letter queues.** Skipping a message abandons it, which raises its
+  delivery count; on an active queue that could dead-letter messages nobody chose. Active queues keep receive-and-lock
+  with per-message settle, and purge.
+- **Delete checked dead letters** needs the entity name typed on Azure, like purge. Purge now says roughly how many
+  messages it will delete (from the counts) and can be stopped part-way; what's deleted stays deleted.
+- **Checkboxes are on both tabs**, for export and resend; resubmit and delete stay on the Dead-letter tab.
+- **Search syntax:** words match anywhere (body, subject, IDs, MassTransit type, property names and values);
+  `field:text` contains, `field=value` equals, `!= > >= < <=` compare as numbers or dates when both sides parse; `-term`
+  excludes; quotes make a phrase plain text. Fields are subject, id, correlation, session, contenttype, reason,
+  description, type, body, seq, deliveries and enqueued; any other name is an application property, and `name:` means
+  it's present. Matching ignores case. A MassTransit type matches its short name, full name or URN. A type picker lists
+  the MassTransit types among the loaded messages.
+- **Search filters what's loaded;** "Search all" peeks the whole queue (up to 5,000 messages) so the filter covers it.
+  Rows the filter hides are unchecked, so bulk actions only ever touch what's on screen.
+- **Export writes one JSON document:** entity, sub-queue, time, the filter used, and each message's system properties,
+  application properties and body. A JSON body is embedded as JSON, text as a string, anything else as base64.
+  MassTransit messages also get their `messageType`. It exports the checked messages, or else everything the filter
+  shows.
+- **Resend sends a copy and leaves the original.** A subscription's messages go to its topic (every matching
+  subscription gets one), as resubmit does. TTL, scheduling and reply-to aren't carried; the dead-letter reason is
+  dropped.
+- **"Edit and send"** opens Routing & send with the message loaded: MassTransit messages in MassTransit mode with their
+  type and payload (from an error queue, on its endpoint), anything else in plain mode with body and properties. It
+  replaces the separate "Use as template" button.
+- **Live counts is its own page** (top bar, next to the routing map), covering every queue and subscription. Topics have
+  no counts of their own and aren't listed.
+- **Refresh interval** is 10 s on Azure and 15 s on the emulator by default (5 s to 1 min selectable), because the
+  emulator counts by peeking. Counts are fetched 8 entities at a time, one failing entity shows an error on its row
+  without stopping the rest, and refreshing pauses while the window isn't focused, like the sidebar counts.
+- **Spikes:** any rise in dead letters since the last refresh, or an active count that rises by at least 10 and by at
+  least half of what it was. A spike stays highlighted for three refreshes and sorts to the top whatever the sort, so it
+  doesn't scroll out of sight. The first refresh has nothing to compare with, so it never shows a spike.
+- **History** is the last 30 refreshes per entity, drawn as active and dead-letter sparklines on one scale. It lives
+  only while the page is open; nothing is stored.
+- **The sidebar takes the dashboard's counts** after each refresh, so the two never disagree.
+- **Send templates are saved per profile and per send target** (a subscription's templates are its topic's, since
+  that's where its Send goes). A template holds everything in the send panel: fields or pasted JSON, properties,
+  plain or MassTransit mode, message type and body. Saving a name that exists (ignoring case) replaces it.
+- **Templates live in `templates.json`** in the app-data folder, written through a temp file. A damaged file is moved
+  aside as `templates.json.bad` rather than blocking the send panel. Deleting a profile deletes its templates.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and

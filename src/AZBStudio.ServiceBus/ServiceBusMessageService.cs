@@ -136,57 +136,158 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
     }
 
     /// <summary>
-    /// Finds the given dead-lettered messages, sends a clean copy of each to the entity they came from
-    /// (a subscription's copy goes to its topic, so every matching subscription receives it), then
-    /// completes the dead-lettered original. Messages it doesn't select are abandoned straight away.
+    /// Finds the given dead-lettered messages, sends a clean copy of each (with <paramref name="edit"/> applied) to the
+    /// entity they came from, then completes the dead-lettered original. A subscription's copy goes to its topic, so
+    /// every matching subscription receives it. Copies are sent before originals are completed, so a failure
+    /// part-way can leave a duplicate but never loses a message.
     /// </summary>
-    public async Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    public async Task<int> ResubmitAsync(
+        EntityPath path,
+        IReadOnlyList<long> sequenceNumbers,
+        MessageEdit? edit = null,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sequenceNumbers);
+        var target = path.Kind == EntityKind.Subscription ? path.Topic! : path.Name;
+        var sender = client.CreateSender(target);
+        await using (sender.ConfigureAwait(false))
+        {
+            return await ProcessSelectedAsync(path, Core.Messaging.SubQueue.DeadLetter, sequenceNumbers, async (receiver, hits) =>
+            {
+                await SendAllAsync(sender, [.. hits.Select(m => CloneForResubmit(m, edit))], cancellationToken).ConfigureAwait(false);
+                foreach (var m in hits)
+                {
+                    await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
+                }
+            }, progress, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public Task<int> DeleteAsync(
+        EntityPath path,
+        Core.Messaging.SubQueue subQueue,
+        IReadOnlyList<long> sequenceNumbers,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequenceNumbers);
+        return ProcessSelectedAsync(path, subQueue, sequenceNumbers, async (receiver, hits) =>
+        {
+            foreach (var m in hits)
+            {
+                await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
+            }
+        }, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Receives with a lock until every wanted message is found or the queue has been read through, handing the
+    /// wanted ones to <paramref name="act"/>. Others stay locked while the scan continues (abandoning them at once
+    /// would hand them straight back and the scan would never get past them), then are abandoned at the end.
+    /// Only use on dead-letter queues: abandoning raises the delivery count, which on an active queue could
+    /// dead-letter a message nobody asked to touch.
+    /// </summary>
+    private async Task<int> ProcessSelectedAsync(
+        EntityPath path,
+        Core.Messaging.SubQueue subQueue,
+        IReadOnlyList<long> sequenceNumbers,
+        Func<ServiceBusReceiver, IReadOnlyList<ServiceBusReceivedMessage>, Task> act,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
         var wanted = sequenceNumbers.ToHashSet();
         if (wanted.Count == 0)
         {
             return 0;
         }
 
-        var target = path.Kind == EntityKind.Subscription ? path.Topic! : path.Name;
-        var receiver = CreateReceiver(path, Core.Messaging.SubQueue.DeadLetter, SdkReceiveMode.PeekLock);
-        var sender = client.CreateSender(target);
+        var receiver = CreateReceiver(path, subQueue, SdkReceiveMode.PeekLock);
         await using (receiver.ConfigureAwait(false))
-        await using (sender.ConfigureAwait(false))
         {
+            var held = new List<ServiceBusReceivedMessage>();
+            var seen = new HashSet<long>();
             var done = 0;
-            var emptyRounds = 0;
-            while (wanted.Count > 0 && emptyRounds < 2)
+            try
             {
-                var batch = await receiver.ReceiveMessagesAsync(100, TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
-                if (batch.Count == 0)
+                var emptyRounds = 0;
+                while (wanted.Count > 0 && emptyRounds < 3)
                 {
-                    emptyRounds++;
-                    continue;
-                }
-
-                var progressed = false;
-                foreach (var m in batch)
-                {
-                    if (wanted.Remove(m.SequenceNumber))
+                    var batch = await receiver.ReceiveMessagesAsync(250, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                    var hits = new List<ServiceBusReceivedMessage>();
+                    var fresh = false;
+                    foreach (var m in batch)
                     {
-                        await sender.SendMessageAsync(CloneForResubmit(m), cancellationToken).ConfigureAwait(false);
-                        await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
-                        done++;
-                        progressed = true;
+                        fresh |= seen.Add(m.SequenceNumber);
+                        if (wanted.Remove(m.SequenceNumber))
+                        {
+                            hits.Add(m);
+                        }
+                        else
+                        {
+                            held.Add(m);
+                        }
                     }
-                    else
+
+                    // Nothing new means the scan has come round again (held locks expired) or the queue is read
+                    // through: the rest are gone. Three quiet rounds of 5 s, because the emulator (and a busy
+                    // namespace) can pause between batches.
+                    emptyRounds = fresh ? 0 : emptyRounds + 1;
+                    if (hits.Count > 0)
                     {
-                        await receiver.AbandonMessageAsync(m, cancellationToken: cancellationToken).ConfigureAwait(false);
+                        await act(receiver, hits).ConfigureAwait(false);
+                        done += hits.Count;
+                        progress?.Report(done);
                     }
                 }
-
-                // Abandoned messages come straight back, so a batch with no hits means the rest are gone.
-                emptyRounds = progressed ? 0 : emptyRounds + 1;
+            }
+            finally
+            {
+                await AbandonAllAsync(receiver, held).ConfigureAwait(false);
             }
 
             return done;
+        }
+    }
+
+    private static async Task AbandonAllAsync(ServiceBusReceiver receiver, List<ServiceBusReceivedMessage> held)
+    {
+        foreach (var chunk in held.Chunk(50))
+        {
+            await Task.WhenAll(chunk.Select(async m =>
+            {
+                try
+                {
+                    await receiver.AbandonMessageAsync(m).ConfigureAwait(false);
+                }
+                catch (ServiceBusException)
+                {
+                    // The lock already expired, so the message is available again anyway.
+                }
+            })).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Sends in as few batches as fit; a message too big for a batch goes alone.</summary>
+    private static async Task SendAllAsync(ServiceBusSender sender, IReadOnlyList<ServiceBusMessage> messages, CancellationToken cancellationToken)
+    {
+        var pending = new Queue<ServiceBusMessage>(messages);
+        while (pending.Count > 0)
+        {
+            using var batch = await sender.CreateMessageBatchAsync(cancellationToken).ConfigureAwait(false);
+            while (pending.Count > 0 && batch.TryAddMessage(pending.Peek()))
+            {
+                pending.Dequeue();
+            }
+
+            if (batch.Count == 0)
+            {
+                await sender.SendMessageAsync(pending.Dequeue(), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await sender.SendMessagesAsync(batch, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -234,12 +335,50 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         await client.DisposeAsync().ConfigureAwait(false);
     }
 
-    internal static ServiceBusMessage CloneForResubmit(ServiceBusReceivedMessage received)
+    internal static ServiceBusMessage CloneForResubmit(ServiceBusReceivedMessage received, MessageEdit? edit = null)
     {
         var copy = new ServiceBusMessage(received);
         copy.ApplicationProperties.Remove("DeadLetterReason");
         copy.ApplicationProperties.Remove("DeadLetterErrorDescription");
+        ApplyEdit(copy, edit);
         return copy;
+    }
+
+    /// <summary>Applies an edit to an outgoing copy: null keeps a value, empty clears it.</summary>
+    internal static void ApplyEdit(ServiceBusMessage message, MessageEdit? edit)
+    {
+        if (edit is null)
+        {
+            return;
+        }
+
+        if (edit.Body is { } body)
+        {
+            message.Body = new BinaryData(body);
+        }
+
+        message.Subject = MessageEdit.Apply(edit.Subject, message.Subject);
+        message.CorrelationId = MessageEdit.Apply(edit.CorrelationId, message.CorrelationId);
+        message.SessionId = MessageEdit.Apply(edit.SessionId, message.SessionId);
+        message.ContentType = MessageEdit.Apply(edit.ContentType, message.ContentType);
+        if (edit.NewMessageId)
+        {
+            message.MessageId = Guid.NewGuid().ToString("N");
+        }
+        else if (!string.IsNullOrEmpty(edit.MessageId))
+        {
+            message.MessageId = edit.MessageId;
+        }
+
+        foreach (var name in edit.RemoveProperties)
+        {
+            message.ApplicationProperties.Remove(name);
+        }
+
+        foreach (var (name, value) in edit.SetProperties)
+        {
+            message.ApplicationProperties[name] = value;
+        }
     }
 
     private sealed class ReceiverLease(ServiceBusReceiver receiver, int count)

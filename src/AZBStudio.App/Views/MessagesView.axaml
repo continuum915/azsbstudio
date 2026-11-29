@@ -8,20 +8,46 @@
       <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ForwardedText}" />
     </Border>
     <!-- Toolbar -->
-    <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding IsNotForwarded}">
-      <Button Classes="btn" Content="↻ Peek" Command="{Binding PeekCommand}" ToolTip.Tip="Look at messages without locking or removing them" />
-      <Button Classes="btn" Content="Load more" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" />
-      <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"
-              ToolTip.Tip="Lock up to 10 messages so you can complete, abandon or dead-letter them" />
-      <Button Classes="btn" Content="Select all" Command="{Binding CheckAllCommand}" IsVisible="{Binding IsDeadLetter}" />
-      <Button Classes="btn primary" Content="{Binding ResubmitLabel}" Command="{Binding ResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
-              ToolTip.Tip="Send the selected messages back and remove them from the dead-letter queue" />
-      <Button Classes="btn danger" Content="Purge…" Command="{Binding PurgeCommand}" ToolTip.Tip="Delete every message here" />
-    </WrapPanel>
+    <StackPanel Spacing="8" IsVisible="{Binding IsNotForwarded}">
+      <WrapPanel ItemSpacing="8" LineSpacing="6">
+        <Button Classes="btn" Content="↻ Peek" Command="{Binding PeekCommand}" ToolTip.Tip="Look at messages without locking or removing them" />
+        <Button Classes="btn" Content="Load more" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" />
+        <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"
+                ToolTip.Tip="Lock up to 10 messages so you can complete, abandon or dead-letter them" />
+        <Button Classes="btn primary" Content="{Binding ResubmitLabel}" Command="{Binding ResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
+                ToolTip.Tip="Send the checked messages back and remove them from the dead-letter queue" />
+        <Button Classes="btn" Content="{Binding EditResubmitLabel}" Command="{Binding EditAndResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
+                ToolTip.Tip="Change the body or properties first. One message: edit everything. Several: set or remove properties on all of them." />
+        <Button Classes="btn" Content="Resubmit all…" Command="{Binding ResubmitAllCommand}" IsVisible="{Binding IsDeadLetter}"
+                ToolTip.Tip="Send every dead letter back, not only the ones loaded here" />
+        <Button Classes="btn" Content="{Binding ResendLabel}" Command="{Binding ResendCommand}"
+                ToolTip.Tip="Send a copy of the checked messages (or the selected one) again, leaving the originals where they are" />
+        <Button Classes="btn" Content="{Binding ExportLabel}" Command="{Binding ExportCommand}"
+                ToolTip.Tip="Save the checked messages, or every message the filter shows, as a JSON file" />
+        <Button Classes="btn danger" Content="{Binding DeleteLabel}" Command="{Binding DeleteCheckedCommand}" IsVisible="{Binding IsDeadLetter}"
+                ToolTip.Tip="Delete the checked dead letters" />
+        <Button Classes="btn danger" Content="Purge…" Command="{Binding PurgeCommand}" ToolTip.Tip="Delete every message here" />
+        <Button Classes="btn" Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding CanStop}" ToolTip.Tip="Stop part-way" />
+      </WrapPanel>
+      <!-- Search -->
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <TextBox Text="{Binding FilterText}" PlaceholderText="Filter: text, subject:Order, region=EU, deliveries&gt;3, type:OrderSubmitted, -reason:TTL"
+                 ToolTip.Tip="{x:Static vm:MessagesViewModel.FilterHelp}" FontFamily="{DynamicResource MonoFont}" />
+        <ComboBox Grid.Column="1" ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding SelectedTypeFilter}" IsVisible="{Binding HasTypeFilters}"
+                  MinWidth="180" ToolTip.Tip="Only MassTransit messages of this type" />
+        <Button Grid.Column="2" Classes="btn ghost sm" Content="Clear" Command="{Binding ClearFilterCommand}" IsVisible="{Binding IsFiltered}" VerticalAlignment="Center" />
+        <Button Grid.Column="3" Classes="btn" Content="Search all" Command="{Binding SearchAllCommand}"
+                ToolTip.Tip="Peek every message here (up to 5,000) so the filter covers the whole queue, not only the loaded page" />
+      </Grid>
+      <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding MatchText}" IsVisible="{Binding IsFiltered}" />
+    </StackPanel>
     <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding ModifyDisabledReason}"
                IsVisible="{Binding ModifyDisabledReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding Status}" IsVisible="{Binding HasStatus}" Classes.bad="{Binding StatusIsError}" />
 
+    <Border Classes="card" Padding="14,12" IsVisible="{Binding NoMatches}">
+      <TextBlock Classes="muted" TextWrapping="Wrap" Text="No loaded message matches the filter. Search all to look through the whole queue." />
+    </Border>
     <Border Classes="card" Padding="14,12" IsVisible="{Binding IsEmpty}">
       <TextBlock Classes="muted" Text="{Binding EmptyText}" />
     </Border>
@@ -29,12 +55,20 @@
     <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}">
       <!-- List -->
       <Border Classes="card" Padding="0" VerticalAlignment="Top">
+        <DockPanel>
+        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,6">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Classes="btn ghost sm" Content="Check all shown" Command="{Binding CheckAllCommand}" />
+            <TextBlock Classes="muted small" VerticalAlignment="Center">
+              <Run Text="{Binding CheckedCount}" /><Run Text=" checked" />
+            </TextBlock>
+          </StackPanel>
+        </Border>
         <ListBox Classes="msgs" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}" MaxHeight="560" Background="Transparent">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:MessageRowViewModel">
               <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="0,4">
-                <CheckBox IsChecked="{Binding IsChecked}" VerticalAlignment="Center" MinWidth="0" Padding="0"
-                          IsVisible="{Binding $parent[UserControl].((vm:MessagesViewModel)DataContext).IsDeadLetter}" />
+                <CheckBox IsChecked="{Binding IsChecked}" VerticalAlignment="Center" MinWidth="0" Padding="0" />
                 <TextBlock Grid.Column="1" Classes="mono small muted" Text="{Binding SequenceText}" VerticalAlignment="Center" MinWidth="40" />
                 <StackPanel Grid.Column="2" Spacing="1">
                   <StackPanel Orientation="Horizontal" Spacing="8">
@@ -61,18 +95,14 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
+        </DockPanel>
       </Border>
 
       <!-- Detail -->
       <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding HasSelection}">
         <StackPanel Spacing="8">
           <StackPanel Spacing="8" IsVisible="{Binding IsSelectedMassTransit}">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Classes="section" Text="MassTransit" VerticalAlignment="Center" />
-              <Button Grid.Column="1" Classes="btn sm" Content="Use as template" Command="{Binding UseAsTemplateCommand}"
-                      IsVisible="{Binding CanUseAsTemplate}"
-                      ToolTip.Tip="Open Routing &amp; send in MassTransit mode with this message's type and payload" />
-            </Grid>
+            <TextBlock Classes="section" Text="MassTransit" />
             <ItemsControl ItemsSource="{Binding SelectedMassTransit}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:PropertyRow">
@@ -84,6 +114,12 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
+          <WrapPanel ItemSpacing="6" LineSpacing="6" IsVisible="{Binding CanEditAndSendAny}">
+            <Button Classes="btn sm" Content="Edit and send" Command="{Binding EditAndSendCommand}"
+                    ToolTip.Tip="Open Routing &amp; send with this message loaded, change it, and send it. MassTransit messages open in MassTransit mode." />
+            <Button Classes="btn sm" Content="Resend…" Command="{Binding ResendCommand}"
+                    ToolTip.Tip="Send a copy of this message as it is" IsVisible="{Binding NothingChecked}" />
+          </WrapPanel>
           <TextBlock Classes="section" Text="Properties" />
           <ItemsControl ItemsSource="{Binding SelectedProperties}">
             <ItemsControl.ItemTemplate>

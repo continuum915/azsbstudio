@@ -19,6 +19,9 @@
     <DataTemplate DataType="vm:RoutingMapViewModel">
       <views:RoutingMapView />
     </DataTemplate>
+    <DataTemplate DataType="vm:DashboardViewModel">
+      <views:DashboardView />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Window.KeyBindings>
@@ -29,7 +32,7 @@
     <!-- Top bar -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,8">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,6,0" VerticalAlignment="Center">
           <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource Accent}">
             <TextBlock Text="AZ" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentText}"
@@ -108,8 +111,12 @@
           </StackPanel>
         </Button>
 
-        <TextBlock Grid.Column="4" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
-        <Button Grid.Column="5" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
+        <Button Grid.Column="4" Classes="btn" Classes.primary="{Binding IsDashboardOpen}" HorizontalAlignment="Left"
+                Content="Live counts" Command="{Binding OpenDashboardCommand}"
+                ToolTip.Tip="Active, dead-letter and scheduled counts for every queue and subscription, refreshed on a timer" />
+
+        <TextBlock Grid.Column="5" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
+        <Button Grid.Column="6" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="↻" />
             <TextBlock Text="Refresh" />
@@ -248,6 +255,7 @@
         </StackPanel>
         <ContentControl Content="{Binding Detail}" IsVisible="{Binding ShowDetail}" />
         <ContentControl Content="{Binding RoutingMap}" IsVisible="{Binding IsRoutingMapOpen}" />
+        <ContentControl Content="{Binding Dashboard}" IsVisible="{Binding IsDashboardOpen}" />
       </Panel>
     </Grid>
   </DockPanel>

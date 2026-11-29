@@ -6,6 +6,7 @@ using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
+using AZBStudio.Core.Templates;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -23,6 +24,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IEmulatorControl? _emulator;
     private readonly IEntityCache _cache;
     private readonly EntitySyncService _sync;
+    private readonly ISendTemplateStore? _templates;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -35,8 +37,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IDialogService dialogs,
         IEntityCache cache,
         SecretStoreStatus? secretStatus = null,
-        IEmulatorControl? emulator = null)
+        IEmulatorControl? emulator = null,
+        ISendTemplateStore? templates = null)
     {
+        _templates = templates;
         _profileStore = profileStore;
         _secrets = secrets;
         _connectionService = connectionService;
@@ -84,9 +88,60 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public bool IsRoutingMapOpen => RoutingMap is not null;
 
-    public bool ShowDetail => Detail is not null && RoutingMap is null;
+    /// <summary>The live counts dashboard; open instead of an entity when set.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDashboardOpen), nameof(ShowEmptyState), nameof(ShowDetail))]
+    public partial DashboardViewModel? Dashboard { get; set; }
 
-    public bool ShowEmptyState => Detail is null && RoutingMap is null;
+    public bool IsDashboardOpen => Dashboard is not null;
+
+    public bool ShowDetail => Detail is not null && RoutingMap is null && Dashboard is null;
+
+    public bool ShowEmptyState => Detail is null && RoutingMap is null && Dashboard is null;
+
+    partial void OnDashboardChanged(DashboardViewModel? oldValue, DashboardViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.Refreshed -= OnDashboardRefreshed;
+            oldValue.Dispose();
+        }
+
+        if (newValue is not null)
+        {
+            newValue.Refreshed += OnDashboardRefreshed;
+            newValue.Start();
+        }
+    }
+
+    /// <summary>Opens the live counts dashboard for every queue and subscription.</summary>
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    private void OpenDashboard()
+    {
+        if (_connection is null)
+        {
+            return;
+        }
+
+        RoutingMap = null;
+        Browser.SelectedRow = null;
+        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive);
+    }
+
+    [RelayCommand]
+    private void CloseDashboard() => Dashboard = null;
+
+    /// <summary>The sidebar shows the same counts the dashboard just read.</summary>
+    private void OnDashboardRefreshed(object? sender, EventArgs e)
+    {
+        foreach (var row in Dashboard?.AllRows ?? [])
+        {
+            if (row.Counts is { } counts && Browser.Find(row.Path) is { } entity)
+            {
+                entity.Counts = counts;
+            }
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasRoutingProblems), nameof(RoutingProblemsText))]
@@ -100,6 +155,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [RelayCommand]
     private void OpenRoutingMap()
     {
+        Dashboard = null;
         Browser.SelectedRow = null;
         RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         RoutingProblemCount = RoutingMap.Problems.Count;
@@ -112,6 +168,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public void Navigate(EntityPath path)
     {
         RoutingMap = null;
+        Dashboard = null;
         if (!Browser.Reveal(path))
         {
             StatusMessage = $"{path} isn't in this namespace.";
@@ -164,7 +221,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
-        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand))]
+        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -323,6 +380,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Profiles.Remove(profile);
         await _profileStore.SaveAsync(Profiles.Select(p => p.Profile).ToList()).ConfigureAwait(true);
         await _secrets.DeleteAsync(profile.Profile.SecretKey).ConfigureAwait(true);
+        if (_templates is not null)
+        {
+            await _templates.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+        }
 
         if (ReferenceEquals(ActiveProfile, profile))
         {
@@ -428,6 +489,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _connection = null;
         }
 
+        Dashboard = null;
         ConnectedProfile = null;
         LastSyncedAt = null;
         IsFromCache = false;
@@ -523,9 +585,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         RoutingMap = null;
+        Dashboard = null;
         var routing = row.IsRemoved || row.IsRule
             ? null
-            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs);
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates);
         Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate);
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
@@ -617,6 +680,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public async ValueTask DisposeAsync()
     {
+        Dashboard = null;
         _backgroundCts?.Cancel();
         _backgroundCts?.Dispose();
         _counts?.Dispose();
