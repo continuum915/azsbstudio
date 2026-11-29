@@ -1,5 +1,6 @@
 using System.Globalization;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -32,11 +33,23 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     private readonly IEntityManager? _entities;
     private readonly ConnectionProfile? _profile;
 
-    public EntityDetailViewModel(EntityRowViewModel row, IEntityManager? entities, ConnectionProfile? profile = null, RoutingViewModel? routing = null)
+    public EntityDetailViewModel(
+        EntityRowViewModel row,
+        IEntityManager? entities,
+        ConnectionProfile? profile = null,
+        RoutingViewModel? routing = null,
+        IMessageService? messages = null,
+        IDialogService? dialogs = null)
     {
         ArgumentNullException.ThrowIfNull(row);
         Row = row;
         Routing = routing;
+        if (row.HasCounts && !row.IsRemoved)
+        {
+            Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None));
+            DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None));
+        }
+
         _entities = entities;
         _profile = profile;
         Tabs = BuildTabs(row.Kind);
@@ -55,6 +68,28 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
 
     public bool HasRouting => Routing is not null;
 
+    /// <summary>The Messages tab (queues and subscriptions that still exist).</summary>
+    public MessagesViewModel? Messages { get; }
+
+    public MessagesViewModel? DeadLetters { get; }
+
+    public bool HasMessages => Messages is not null;
+
+    partial void OnSelectedTabChanged(TabItem value)
+    {
+        // Peek lazily the first time a message tab opens.
+        var list = value.Tab switch
+        {
+            EntityTab.Messages => Messages,
+            EntityTab.DeadLetter => DeadLetters,
+            _ => null,
+        };
+        if (list is { IsLoaded: false } && list.PeekCommand.CanExecute(null))
+        {
+            _ = list.PeekCommand.ExecuteAsync(null);
+        }
+    }
+
     public EntityPath Path => Row.Path;
 
     public string Title => Row.Name;
@@ -64,7 +99,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public IReadOnlyList<TabItem> Tabs { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
+    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
     public partial TabItem SelectedTab { get; set; }
 
     public bool IsRoutingTab => SelectedTab.Tab == EntityTab.Routing;
@@ -72,6 +107,8 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public bool IsMessagesTab => SelectedTab.Tab == EntityTab.Messages;
 
     public bool IsDeadLetterTab => SelectedTab.Tab == EntityTab.DeadLetter;
+
+    public bool IsMessagesOrDeadLetterTab => IsMessagesTab || IsDeadLetterTab;
 
     public bool IsRulesTab => SelectedTab.Tab == EntityTab.Rules;
 

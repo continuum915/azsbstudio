@@ -74,11 +74,20 @@
         </Panel>
 
         <!-- Messages / Dead-letter -->
-        <Border Classes="card" Padding="14,12" IsVisible="{Binding IsMessagesTab}">
-          <TextBlock Classes="muted" Text="Peek, send and receive arrive in milestone M3." TextWrapping="Wrap" />
-        </Border>
-        <Border Classes="card" Padding="14,12" IsVisible="{Binding IsDeadLetterTab}">
-          <TextBlock Classes="muted" Text="Dead-letter browsing, resubmit and purge arrive in milestone M3." TextWrapping="Wrap" />
+        <Panel IsVisible="{Binding IsMessagesTab}">
+          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding Messages}" /></Panel>
+        </Panel>
+        <Panel IsVisible="{Binding IsDeadLetterTab}">
+          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding DeadLetters}" /></Panel>
+        </Panel>
+        <Border Classes="card" Padding="14,12">
+          <Border.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="!HasMessages" />
+              <Binding Path="IsMessagesOrDeadLetterTab" />
+            </MultiBinding>
+          </Border.IsVisible>
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
         </Border>
 
         <!-- Rules -->

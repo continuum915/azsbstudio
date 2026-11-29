@@ -512,7 +512,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var routing = row.IsRemoved || row.IsRule
             ? null
             : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate);
-        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs);
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
 
