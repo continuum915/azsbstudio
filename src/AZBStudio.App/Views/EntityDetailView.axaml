@@ -22,6 +22,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <Grid ColumnDefinitions="*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="10">
           <Border Classes="kb" Classes.k-queue="{Binding Row.IsQueue}" Classes.k-topic="{Binding Row.IsTopic}"
                   Classes.k-sub="{Binding Row.IsSubscription}" VerticalAlignment="Center">
@@ -31,6 +32,14 @@
           <Border Classes="tag del" IsVisible="{Binding Row.IsRemoved}" VerticalAlignment="Center"><TextBlock Text="deleted" /></Border>
           <Border Classes="tag fwd" IsVisible="{Binding Row.HasForward}" VerticalAlignment="Center"><TextBlock Text="{Binding Row.ForwardTag}" /></Border>
         </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="btn sm" Content="Edit…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditEntityCommand}"
+                  ToolTip.Tip="Change settings, forwarding and rules" />
+          <Button Classes="btn sm danger" Content="Delete…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DeleteEntityCommand}" />
+          <Button Classes="btn sm" Content="Recreate" IsVisible="{Binding Row.IsRemoved}"
+                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RecreateCommand}" CommandParameter="{Binding Row}" />
+        </StackPanel>
+        </Grid>
         <WrapPanel ItemSpacing="22" IsVisible="{Binding HasStats}">
           <StackPanel>
             <TextBlock Text="{Binding Row.Counts.Active, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold" />

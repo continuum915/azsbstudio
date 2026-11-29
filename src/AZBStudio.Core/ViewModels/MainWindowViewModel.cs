@@ -19,6 +19,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ISecretStore _secrets;
     private readonly IConnectionService _connectionService;
     private readonly IDialogService _dialogs;
+    private readonly IEmulatorControl? _emulator;
     private readonly IEntityCache _cache;
     private readonly EntitySyncService _sync;
     private IProfileConnection? _connection;
@@ -32,13 +33,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IConnectionService connectionService,
         IDialogService dialogs,
         IEntityCache cache,
-        SecretStoreStatus? secretStatus = null)
+        SecretStoreStatus? secretStatus = null,
+        IEmulatorControl? emulator = null)
     {
         _profileStore = profileStore;
         _secrets = secrets;
         _connectionService = connectionService;
         _dialogs = dialogs;
         _cache = cache;
+        _emulator = emulator;
         _sync = new EntitySyncService(cache, TimeProvider.System);
         SecretWarning = secretStatus?.Warning;
         Browser.EntitiesLoaded += (_, _) => RebuildRouting();
@@ -60,7 +63,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     /// <summary>The selected entity's main pane, or null.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState))]
+    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
+    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -153,7 +157,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
-    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
+        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand))]
+    [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
     [ObservableProperty]
@@ -593,5 +599,229 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await _connection.DisposeAsync().ConfigureAwait(false);
             _connection = null;
         }
+    }
+
+    // ---- Entity management (M4) ----
+
+    /// <summary>Create, edit, delete and recreate need a connection and a writable profile.</summary>
+    public bool CanModifyEntities => _connection is not null && ConnectedProfile is { IsReadOnly: false };
+
+    /// <summary>The topic a new subscription goes under: the selected topic, or the selected subscription's topic.</summary>
+    public string? SelectedTopicName => Detail?.Path.Kind switch
+    {
+        EntityKind.Topic => Detail.Path.Name,
+        EntityKind.Subscription => Detail.Path.Topic,
+        _ => null,
+    };
+
+    private bool CanEditSelected() => CanModifyEntities && Detail is { Row.IsRemoved: false, Path.Kind: not EntityKind.Rule };
+
+    /// <summary>Opens the editor for a new queue, topic or subscription ("queue", "topic", "subscription").</summary>
+    [RelayCommand(CanExecute = nameof(CanModifyEntities))]
+    private async Task NewEntityAsync(string? kind)
+    {
+        if (_connection is null)
+        {
+            return;
+        }
+
+        var entityKind = kind switch
+        {
+            "topic" => EntityKind.Topic,
+            "subscription" => EntityKind.Subscription,
+            _ => EntityKind.Queue,
+        };
+        if (entityKind == EntityKind.Subscription && SelectedTopicName is null)
+        {
+            StatusMessage = "Select a topic first, then add a subscription to it.";
+            return;
+        }
+
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, entityKind, SelectedTopicName);
+        await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
+        await AfterSaveAsync(editor).ConfigureAwait(true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditSelected))]
+    private async Task EditEntityAsync()
+    {
+        if (_connection is null || Detail is null)
+        {
+            return;
+        }
+
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, Detail.Row.Entity.Descriptor);
+        await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
+        await AfterSaveAsync(editor).ConfigureAwait(true);
+    }
+
+    private async Task AfterSaveAsync(EntityEditorViewModel editor)
+    {
+        if (!editor.Saved || editor.Result is not { } result || ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        await _cache.UpsertAsync(profile.Id, result, DateTimeOffset.UtcNow).ConfigureAwait(true);
+        Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+        Detail = null; // rebuild the pane from the new settings
+        Navigate(result.Path);
+        StatusMessage = editor.IsNew ? $"Created {editor.KindName} {result.Path}." : $"Saved {result.Path}.";
+    }
+
+    /// <summary>Deletes the selected entity after a confirm naming it and the profile (typed on Azure).</summary>
+    [RelayCommand(CanExecute = nameof(CanEditSelected))]
+    private async Task DeleteEntityAsync()
+    {
+        if (_connection is null || Detail is null || ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        var path = Detail.Path;
+        var kindName = Detail.Row.KindName.ToLowerInvariant();
+        var inbound = path.Kind == EntityKind.Subscription ? [] : Routing.Inbound(path.Name);
+        var subs = path.Kind == EntityKind.Topic ? Routing.SubscriptionsOf(path.Name).Count : 0;
+        var details = new List<string> { $"Deletes {kindName} {path} and every message in it on {profile.Name}. This can't be undone." };
+        if (subs > 0)
+        {
+            details.Add($"Its {subs} {(subs == 1 ? "subscription goes" : "subscriptions go")} with it.");
+        }
+
+        if (inbound.Count > 0)
+        {
+            details.Add($"{inbound.Count} {(inbound.Count == 1 ? "entity forwards" : "entities forward")} here and will start failing: {string.Join(", ", inbound.Take(3).Select(i => i.Source.ToString()))}{(inbound.Count > 3 ? "…" : string.Empty)}.");
+        }
+
+        details.Add("You can recreate it from Recently removed for 7 days, without its messages.");
+        if (!await _dialogs.ConfirmAsync(
+                $"Delete {kindName} {path.Name}?",
+                string.Join(" ", details),
+                "Delete",
+                profile is AzureProfile ? path.Name : null).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        try
+        {
+            await _connection.Entities.DeleteAsync(path).ConfigureAwait(true);
+            var now = DateTimeOffset.UtcNow;
+            await _cache.MarkRemovedAsync(profile.Id, path, now).ConfigureAwait(true);
+            foreach (var sub in path.Kind == EntityKind.Topic ? Routing.SubscriptionsOf(path.Name) : [])
+            {
+                await _cache.MarkRemovedAsync(profile.Id, sub.Path, now).ConfigureAwait(true);
+            }
+
+            Browser.SelectedRow = null;
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+            StatusMessage = $"Deleted {kindName} {path}.";
+        }
+#pragma warning disable CA1031 // Report the failure; nothing changed locally.
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync($"Couldn't delete {path}", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Recreates a removed entity from its cached settings (messages are gone for good).</summary>
+    [RelayCommand(CanExecute = nameof(CanModifyEntities))]
+    private async Task RecreateAsync(EntityRowViewModel? row)
+    {
+        if (_connection is null || row is not { IsRemoved: true } || ConnectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        if (row.Kind == EntityKind.Subscription && !Routing.Exists(row.Path.Topic!))
+        {
+            StatusMessage = $"Recreate topic {row.Path.Topic} first.";
+            return;
+        }
+
+        try
+        {
+            var created = await _connection.Entities.CreateAsync(row.Entity.Descriptor).ConfigureAwait(true);
+            await _cache.UpsertAsync(profile.Id, created, DateTimeOffset.UtcNow).ConfigureAwait(true);
+            Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+            Navigate(created.Path);
+            StatusMessage = $"Recreated {created.Path}.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync($"Couldn't recreate {row.Path}", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    private bool CanUseEmulatorTools() => _emulator is not null && ConnectedProfile is EmulatorProfile;
+
+    /// <summary>Writes every live entity to the emulator's Config.json so it survives a restart.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseEmulatorTools))]
+    private async Task SaveToConfigAsync(CancellationToken cancellationToken)
+    {
+        if (_emulator is null || ConnectedProfile is not EmulatorProfile profile)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(profile.ConfigJsonPath))
+        {
+            await _dialogs.ShowErrorAsync(
+                "Where is Config.json?",
+                $"Edit the profile \"{profile.Name}\" and set the path to the Config.json your emulator container mounts (in this repo: emulator/Config.json).").ConfigureAwait(true);
+            return;
+        }
+
+        try
+        {
+            var entities = LiveDescriptors().ToList();
+            await _emulator.SaveToConfigAsync(profile, entities, cancellationToken).ConfigureAwait(true);
+            StatusMessage = $"Saved {entities.Count(e => e.Path.Kind != EntityKind.Subscription)} queues and topics to {profile.ConfigJsonPath}.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex)
+        {
+            await _dialogs.ShowErrorAsync("Couldn't save Config.json", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
+    }
+
+    /// <summary>Restores the baseline Config.json and restarts the emulator container.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseEmulatorTools))]
+    private async Task ResetEmulatorAsync(CancellationToken cancellationToken)
+    {
+        if (_emulator is null || ConnectedProfile is not EmulatorProfile profile)
+        {
+            return;
+        }
+
+        var container = string.IsNullOrWhiteSpace(profile.ContainerName) ? "the emulator container" : $"container {profile.ContainerName}";
+        if (!await _dialogs.ConfirmAsync(
+                $"Reset {profile.Name}?",
+                $"Restores Config.json to how it was before your first save from AZBStudio, then restarts {container}. Entities and messages created since are lost.",
+                "Reset emulator").ConfigureAwait(true))
+        {
+            return;
+        }
+
+        try
+        {
+            StatusMessage = "Restarting the emulator…";
+            await _emulator.ResetAsync(profile, cancellationToken).ConfigureAwait(true);
+            StatusMessage = "Emulator restarted. Syncing once it's back up…";
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(true);
+            await RefreshAsync(cancellationToken).ConfigureAwait(true);
+            StatusMessage = "Emulator reset.";
+        }
+#pragma warning disable CA1031
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StatusMessage = null;
+            await _dialogs.ShowErrorAsync("Couldn't reset the emulator", ErrorMessages.Describe(ex, profile)).ConfigureAwait(true);
+        }
+#pragma warning restore CA1031
     }
 }

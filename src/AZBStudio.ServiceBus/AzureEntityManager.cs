@@ -113,12 +113,113 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         }
     }
 
-    // TODO(M4): map settings JSON to Create*Options / *Properties.
-    public Task<EntityDescriptor> CreateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Entity create lands in milestone M4.");
+    public async Task<EntityDescriptor> CreateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        var path = entity.Path;
+        switch (entity.Settings)
+        {
+            case QueueSettings q when path.Kind == EntityKind.Queue:
+                await admin.CreateQueueAsync(EntitySettingsMapper.ToCreateOptions(path.Name, q), cancellationToken).ConfigureAwait(false);
+                break;
+            case TopicSettings t when path.Kind == EntityKind.Topic:
+                await admin.CreateTopicAsync(EntitySettingsMapper.ToCreateOptions(path.Name, t), cancellationToken).ConfigureAwait(false);
+                break;
+            case SubscriptionSettings s when path.Kind == EntityKind.Subscription:
+                var options = EntitySettingsMapper.ToCreateOptions(path.Topic!, path.Name, s);
+                if (s.Rules.Count == 0)
+                {
+                    // No rules means the subscription receives nothing, as the user asked: drop $Default.
+                    await admin.CreateSubscriptionAsync(options, cancellationToken).ConfigureAwait(false);
+                    await admin.DeleteRuleAsync(path.Topic, path.Name, "$Default", cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await admin.CreateSubscriptionAsync(options, EntitySettingsMapper.ToCreateOptions(s.Rules[0]), cancellationToken).ConfigureAwait(false);
+                    foreach (var rule in s.Rules.Skip(1))
+                    {
+                        await admin.CreateRuleAsync(path.Topic, path.Name, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
+                    }
+                }
 
-    public Task<EntityDescriptor> UpdateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Entity update lands in milestone M4.");
+                break;
+            default:
+                throw new ArgumentException($"No settings to create {path}.", nameof(entity));
+        }
+
+        return await GetAsync(path, cancellationToken).ConfigureAwait(false) ?? entity;
+    }
+
+    public async Task<EntityDescriptor> UpdateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        var path = entity.Path;
+        switch (entity.Settings)
+        {
+            case QueueSettings q:
+                {
+                    var current = (await admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    EntitySettingsMapper.Apply(current, q);
+                    await admin.UpdateQueueAsync(current, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+            case TopicSettings t:
+                {
+                    var current = (await admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    EntitySettingsMapper.Apply(current, t);
+                    await admin.UpdateTopicAsync(current, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+            case SubscriptionSettings s:
+                {
+                    var current = (await admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    EntitySettingsMapper.Apply(current, s);
+                    await admin.UpdateSubscriptionAsync(current, cancellationToken).ConfigureAwait(false);
+                    await SyncRulesAsync(path.Topic!, path.Name, s.Rules, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+            default:
+                throw new ArgumentException($"No settings to update {path}.", nameof(entity));
+        }
+
+        return await GetAsync(path, cancellationToken).ConfigureAwait(false) ?? entity;
+    }
+
+    /// <summary>Makes the subscription's rules match <paramref name="wanted"/>: adds first, then updates, then deletes.</summary>
+    private async Task SyncRulesAsync(string topic, string subscription, IReadOnlyList<RuleSettings> wanted, CancellationToken cancellationToken)
+    {
+        var existing = (await GetRuleSettingsAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
+            .ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rule in wanted)
+        {
+            if (!existing.TryGetValue(rule.Name, out var old))
+            {
+                await admin.CreateRuleAsync(topic, subscription, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
+            }
+            else if (!Same(old, rule))
+            {
+                var props = (await admin.GetRuleAsync(topic, subscription, rule.Name, cancellationToken).ConfigureAwait(false)).Value;
+                props.Filter = EntitySettingsMapper.ToSdkFilter(rule.Filter);
+                props.Action = string.IsNullOrWhiteSpace(rule.Action) ? null : new SqlRuleAction(rule.Action);
+                await admin.UpdateRuleAsync(topic, subscription, props, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var keep = wanted.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in existing.Keys.Where(n => !keep.Contains(n)))
+        {
+            await admin.DeleteRuleAsync(topic, subscription, name, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static bool Same(RuleSettings a, RuleSettings b) =>
+        a.Filter.Kind == b.Filter.Kind
+        && a.Filter.Describe() == b.Filter.Describe()
+        && string.Equals(a.Action?.Trim(), b.Action?.Trim(), StringComparison.Ordinal);
 
     public async Task DeleteAsync(EntityPath path, CancellationToken cancellationToken = default)
     {

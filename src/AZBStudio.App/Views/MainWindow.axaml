@@ -133,8 +133,10 @@
         <WrapPanel ItemSpacing="10" LineSpacing="6">
           <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
                      Text="Local emulator. Entities you create through the API are lost when the container restarts. Save them to Config.json to keep them." />
-          <Button Classes="btn sm" Content="Save to Config.json" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
-          <Button Classes="btn sm" Content="Reset emulator" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
+          <Button Classes="btn sm" Content="Save to Config.json" Command="{Binding SaveToConfigCommand}"
+                  ToolTip.Tip="Write every queue, topic, subscription and rule to the emulator's Config.json" />
+          <Button Classes="btn sm" Content="Reset emulator…" Command="{Binding ResetEmulatorCommand}"
+                  ToolTip.Tip="Restore Config.json from before your first save and restart the container" />
         </WrapPanel>
       </Border>
       <Border Classes="banner ro" IsVisible="{Binding IsReadOnlyConnected}">
@@ -178,8 +180,22 @@
           <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding SidebarFootText}" Classes="muted small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-              <Button Grid.Column="1" Classes="btn ghost sm" Content="Clear cache" Command="{Binding ClearCacheCommand}"
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <Button Classes="btn sm" Content="+ New" IsEnabled="{Binding CanModifyEntities}"
+                        ToolTip.Tip="Create a queue, topic or subscription">
+                  <Button.Flyout>
+                    <MenuFlyout Placement="TopEdgeAlignedLeft">
+                      <MenuItem Header="Queue…" Command="{Binding NewEntityCommand}" CommandParameter="queue" />
+                      <MenuItem Header="Topic…" Command="{Binding NewEntityCommand}" CommandParameter="topic" />
+                      <MenuItem Header="{Binding SelectedTopicName, StringFormat='Subscription on {0}…', FallbackValue='Subscription (select a topic first)', TargetNullValue='Subscription (select a topic first)'}"
+                                Command="{Binding NewEntityCommand}" CommandParameter="subscription"
+                                IsEnabled="{Binding SelectedTopicName, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+              <Button Classes="btn ghost sm" Content="Clear cache" Command="{Binding ClearCacheCommand}"
                       ToolTip.Tip="Forget this profile's cached entity list and sync again" />
+              </StackPanel>
             </Grid>
           </Border>
           <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}">
@@ -213,7 +229,9 @@
                   <Grid ColumnDefinitions="*,Auto" Margin="51,-2,0,4"
                         IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.IsRecentlyRemoved}">
                     <TextBlock Text="{Binding RemovedText}" Classes="muted small" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="btn sm" Content="Recreate" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
+                    <Button Grid.Column="1" Classes="btn sm" Content="Recreate"
+                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RecreateCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="Create it again with its last-known settings (messages are gone)" />
                   </Grid>
                 </StackPanel>
               </DataTemplate>

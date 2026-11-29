@@ -103,6 +103,9 @@ public sealed class RoutingGraph
 
     public bool Exists(string name) => _topLevel.ContainsKey(name);
 
+    /// <summary>Queue and topic names, sorted, for forward-target suggestions.</summary>
+    public IReadOnlyList<string> TopLevelNames => [.. _topLevel.Keys.Order(StringComparer.OrdinalIgnoreCase)];
+
     /// <summary>Queues and subscriptions that forward to this queue or topic, sorted by path.</summary>
     public IReadOnlyList<InboundEdge> Inbound(string name) =>
         _inbound.TryGetValue(name, out var list)

@@ -153,5 +153,7 @@ public sealed class MessagesViewModelTests : IAsyncDisposable
         public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
 
         public Task EditProfileAsync(ProfileEditorViewModel editor) => Task.CompletedTask;
+
+        public Task EditEntityAsync(EntityEditorViewModel editor) => Task.CompletedTask;
     }
 }

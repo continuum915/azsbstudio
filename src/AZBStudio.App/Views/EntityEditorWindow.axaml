@@ -1,0 +1,117 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AZBStudio.Core.ViewModels"
+        x:Class="AZBStudio.App.Views.EntityEditorWindow"
+        x:DataType="vm:EntityEditorViewModel"
+        Title="{Binding Title}"
+        Width="640" Height="720" MinHeight="420"
+        WindowStartupLocation="CenterOwner">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}" />
+  </Window.KeyBindings>
+
+  <DockPanel>
+    <!-- Footer -->
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="20,12">
+      <StackPanel Spacing="8">
+        <ItemsControl ItemsSource="{Binding Errors}" IsVisible="{Binding HasErrors}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Text="{Binding}" Foreground="{DynamicResource Err}" Classes="small" TextWrapping="Wrap" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding Warnings}" IsVisible="{Binding HasWarnings}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Text="{Binding}" Foreground="{DynamicResource Warn}" Classes="small" TextWrapping="Wrap" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{Binding SaveError}" Foreground="{DynamicResource Err}" Classes="small" TextWrapping="Wrap" IsVisible="{Binding HasSaveError}" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Classes="btn" Content="Cancel" Command="{Binding CancelCommand}" />
+          <Button Classes="btn primary" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" IsDefault="True" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer>
+      <StackPanel Margin="20" Spacing="14">
+        <TextBlock Text="{Binding Title}" Classes="h1" />
+
+        <Grid ColumnDefinitions="190,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="12">
+          <TextBlock Text="Name" VerticalAlignment="Center" Classes="muted" />
+          <TextBox Grid.Column="1" Text="{Binding Name}" IsReadOnly="{Binding !IsNew}" PlaceholderText="e.g. orders" />
+
+          <TextBlock Grid.Row="1" Text="Max delivery count" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding MaxDeliveryCount}" Width="120" HorizontalAlignment="Left" IsVisible="{Binding IsReceivable}" />
+
+          <TextBlock Grid.Row="2" Text="Lock duration" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding LockDuration}" Width="120" HorizontalAlignment="Left" PlaceholderText="1m" IsVisible="{Binding IsReceivable}" />
+
+          <TextBlock Grid.Row="3" Text="Message time to live" VerticalAlignment="Center" Classes="muted" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding DefaultTimeToLive}" Width="160" HorizontalAlignment="Left" PlaceholderText="never (e.g. 14d)" />
+
+          <TextBlock Grid.Row="4" Text="Forward to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
+          <AutoCompleteBox Grid.Row="4" Grid.Column="1" Text="{Binding ForwardTo}" ItemsSource="{Binding ForwardTargets}"
+                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" Watermark="nothing (messages stay here)" IsVisible="{Binding IsReceivable}" />
+
+          <TextBlock Grid.Row="5" Text="Forward dead letters to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
+          <AutoCompleteBox Grid.Row="5" Grid.Column="1" Text="{Binding ForwardDeadLetteredTo}" ItemsSource="{Binding ForwardTargets}"
+                           FilterMode="ContainsOrdinal" MinimumPrefixLength="0" Watermark="its own dead-letter queue" IsVisible="{Binding IsReceivable}" />
+
+          <TextBlock Grid.Row="6" Text="Options" Classes="muted" VerticalAlignment="Top" Margin="0,6,0,0" />
+          <StackPanel Grid.Row="6" Grid.Column="1" Spacing="4">
+            <CheckBox Content="Requires sessions (can't change later)" IsChecked="{Binding RequiresSession}" IsEnabled="{Binding IsNew}" IsVisible="{Binding IsReceivable}" />
+            <CheckBox Content="Dead-letter expired messages" IsChecked="{Binding DeadLetterOnExpiration}" IsVisible="{Binding IsReceivable}" />
+            <CheckBox Content="Duplicate detection (can't change later)" IsChecked="{Binding RequiresDuplicateDetection}" IsEnabled="{Binding IsNew}" IsVisible="{Binding HasDuplicateDetection}" />
+          </StackPanel>
+        </Grid>
+
+        <!-- Rules -->
+        <StackPanel Spacing="10" IsVisible="{Binding IsSubscription}">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="section" Text="Rules" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="btn sm" Content="+ Add rule" Command="{Binding AddRuleCommand}" />
+          </Grid>
+          <TextBlock Classes="muted small" TextWrapping="Wrap"
+                     Text="A message lands in this subscription when any rule matches. SQL is checked here as you type; anything this preview can't parse is left for Service Bus to validate." />
+          <ItemsControl ItemsSource="{Binding Rules}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RuleEditorRow">
+                <Border Classes="card" Padding="12,10">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,8,180,8,Auto">
+                      <TextBox Text="{Binding Name}" PlaceholderText="rule name" />
+                      <ComboBox Grid.Column="2" ItemsSource="{x:Static vm:RuleEditorRow.Kinds}" SelectedItem="{Binding Kind}" HorizontalAlignment="Stretch">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RuleKindOption"><TextBlock Text="{Binding Label}" /></DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+                      <Button Grid.Column="4" Classes="btn ghost sm" Content="✕" ToolTip.Tip="Remove rule"
+                              Command="{Binding $parent[Window].((vm:EntityEditorViewModel)DataContext).RemoveRuleCommand}" CommandParameter="{Binding}" />
+                    </Grid>
+                    <TextBox Text="{Binding SqlExpression}" IsVisible="{Binding IsSql}" PlaceholderText="region = 'EU' AND total > 100"
+                             FontFamily="{StaticResource MonoFont}" AcceptsReturn="True" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" RowSpacing="6" IsVisible="{Binding IsCorrelation}">
+                      <TextBox Text="{Binding Subject}" PlaceholderText="Subject (Label)" />
+                      <TextBox Grid.Column="2" Text="{Binding CorrelationId}" PlaceholderText="Correlation ID" />
+                      <TextBox Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Properties}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54"
+                               PlaceholderText="Application properties, one per line: channel = sms" FontFamily="{StaticResource MonoFont}" />
+                    </Grid>
+                    <TextBox Text="{Binding Action}" PlaceholderText="Action (optional): SET priority = 'high'" FontFamily="{StaticResource MonoFont}" />
+                    <TextBlock Text="{Binding Hint}" IsVisible="{Binding HasHint}" Foreground="{DynamicResource Warn}" Classes="small" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
