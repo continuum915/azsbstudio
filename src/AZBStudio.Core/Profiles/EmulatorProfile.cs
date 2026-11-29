@@ -21,7 +21,7 @@ public sealed record EmulatorProfile : ConnectionProfile
     /// <summary>Path to the emulator's Config.json, used for "Save to Config.json" and the pre-2.0 fallback.</summary>
     public string? ConfigJsonPath { get; init; }
 
-    /// <summary>Docker container name, used to restart or reset the emulator.</summary>
+    /// <summary>Podman or Docker container name, used to restart or reset the emulator.</summary>
     public string? ContainerName { get; init; }
 
     [JsonIgnore]

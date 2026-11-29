@@ -239,7 +239,7 @@ public sealed class EntityManagementTests : IDisposable
         var audit = orders["Subscriptions"]!.AsArray().Single(s => (string?)s!["Name"] == "audit")!;
         Assert.Empty(audit["Rules"]!.AsArray()); // $Default is implicit
         var eu = orders["Subscriptions"]!.AsArray().Single(s => (string?)s!["Name"] == "eu-warehouse")!;
-        Assert.Equal("warehouse-eu", (string?)eu["Properties"]!["ForwardTo"]);
+        Assert.Equal("sb://sbemulatorns.servicebus.onebox.windows-int.net/warehouse-eu", (string?)eu["Properties"]!["ForwardTo"]);
 
         // A second save leaves the original baseline alone.
         var baseline = await File.ReadAllTextAsync(DockerEmulatorControl.BaselinePath(path), TestContext.Current.CancellationToken);
@@ -266,5 +266,15 @@ public sealed class EntityManagementTests : IDisposable
         await vm.SaveToConfigCommand.ExecuteAsync(null);
 
         Assert.Contains("set the path to the Config.json", Assert.Single(dialogs.Errors), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Container_cli_prefers_podman_then_docker_and_honours_the_override()
+    {
+        Assert.Equal(["podman", "docker"], DockerEmulatorControl.ContainerClis(_ => null, _ => true));
+        Assert.Equal(["docker"], DockerEmulatorControl.ContainerClis(_ => null, c => c == "docker"));
+        Assert.Equal(["podman"], DockerEmulatorControl.ContainerClis(_ => null, c => c == "podman"));
+        Assert.Equal(["docker"], DockerEmulatorControl.ContainerClis(_ => null, _ => false));
+        Assert.Equal(["nerdctl"], DockerEmulatorControl.ContainerClis(_ => "nerdctl", _ => true));
     }
 }

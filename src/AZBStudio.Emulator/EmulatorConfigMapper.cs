@@ -68,7 +68,31 @@ public static class EmulatorConfigMapper
                 };
             })];
 
+        var allProps = ns.Queues.Select(q => q.Properties)
+            .Concat(ns.Topics.SelectMany(t => t.Subscriptions).Select(s => s.Properties));
+        foreach (var props in allProps.OfType<JsonObject>())
+        {
+            Absolute(props, "ForwardTo", ns.Name);
+            Absolute(props, "ForwardDeadLetteredMessagesTo", ns.Name);
+        }
+
         return config;
+    }
+
+    /// <summary>
+    /// The emulator's admin API fails on every entity whose forward target in Config.json is a bare name,
+    /// so targets are written as absolute addresses in the emulator's own namespace.
+    /// </summary>
+    public static string AbsoluteForwardTarget(string namespaceName, string entityName) =>
+        $"sb://{namespaceName}.servicebus.onebox.windows-int.net/{entityName}";
+
+    private static void Absolute(JsonObject p, string key, string namespaceName)
+    {
+        if (p[key] is JsonValue v && v.TryGetValue<string>(out var target) && !string.IsNullOrWhiteSpace(target)
+            && !target.Contains("://", StringComparison.Ordinal))
+        {
+            p[key] = AbsoluteForwardTarget(namespaceName, target);
+        }
     }
 
     private static JsonObject QueueProperties(QueueSettings s, JsonObject? old)
