@@ -106,7 +106,7 @@ public sealed class EmulatorIntegrationTests : IAsyncLifetime
         var dead = await PollAsync(() => Connection.Messages.PeekAsync(plain, SubQueue.DeadLetter, null, 10, Ct), m => m.Count > 0);
         Assert.Equal("ManualDeadLetter", dead[0].DeadLetterReason);
 
-        var resubmitted = await Connection.Messages.ResubmitAsync(plain, [dead[0].SequenceNumber], Ct);
+        var resubmitted = await Connection.Messages.ResubmitAsync(plain, [dead[0].SequenceNumber], cancellationToken: Ct);
         Assert.Equal(1, resubmitted);
         var back = await Connection.Messages.PeekAsync(plain, SubQueue.None, null, 10, Ct);
         var again = Assert.Single(back);

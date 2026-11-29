@@ -14,6 +14,16 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 - Routing first: every entity opens on "Routing & send", showing what forwards into it, each subscription's filters and forward chain (up to the 4-hop limit, loops flagged), and dead-letter targets. A test message is evaluated locally against every SQL and correlation filter as you type ("Lands in 3 places", or why a subscription doesn't match), and Send sits in the same card.
 - A namespace routing map with a "Routing problems" list: forwards to deleted entities, loops, subscriptions that can never receive, and dead-letter build-up.
 - Peek, send, receive, resubmit and purge, including dead-letter queues.
+- Dead-letter tools: resubmit checked messages, every dead letter at once, or after editing them (body and
+  properties for one message; set or remove properties and change the subject on many). Delete chosen dead letters, and
+  purge with a count in the confirmation and a Stop button. Destructive steps on Azure need the entity name typed.
+- Message search: filter peeked messages by text, system or application property (`region=EU`, `total>300`,
+  `-reason:TTL`), MassTransit type or body, across the loaded page or the whole queue ("Search all", up to 5,000), and
+  export the matches (or checked messages) to JSON.
+- Replay: resend a peeked message as it is, or "Edit and send" it from Routing & send.
+- Saved send templates per entity and profile: save the send panel under a name and load it again later.
+- Live counts: a dashboard of active, dead-letter, scheduled and transfer dead-letter counts for every queue and
+  subscription, refreshed on a timer, with change since the last refresh, a sparkline and spikes highlighted.
 - MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised
@@ -84,7 +94,9 @@ AZBSTUDIO_EMULATOR=1 dotnet test --project tests/AZBStudio.Tests -- --filter-cla
 
 They send, peek, receive, settle, resubmit and purge real messages, follow the sample forward chain, create and delete
 entities, and restart the container. `MassTransitEmulatorTests` send MassTransit messages through the sample's
-message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one.
+`DeadLetterEmulatorTests` dead-letter 300 messages on a queue of their own and check edited and bulk resubmit,
+selected delete, search, export, resend and the live counts dashboard. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 

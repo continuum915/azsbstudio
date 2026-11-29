@@ -50,7 +50,7 @@ public class RuntimeCountsLoaderTests
     {
         using var loader = new RuntimeCountsLoader(
             (_, _) => throw new InvalidOperationException("The messaging entity could not be found. (404)"),
-            debounce: TimeSpan.FromMilliseconds(1));
+            debounce: TimeSpan.FromHours(1)); // only the explicit refresh below fetches
         EntityPath? missing = null;
         loader.EntityNotFound += (_, p) => missing = p;
 

@@ -3,6 +3,7 @@
              xmlns:vm="using:AZBStudio.Core.ViewModels"
              xmlns:conv="using:AZBStudio.App.Converters"
              xmlns:mt="using:AZBStudio.Core.MassTransit"
+             xmlns:tpl="using:AZBStudio.Core.Templates"
              x:Class="AZBStudio.App.Views.RoutingView"
              x:DataType="vm:RoutingViewModel">
   <Grid ColumnDefinitions="*,16,390">
@@ -136,6 +137,24 @@
           </StackPanel>
         </Grid>
         <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TestHint}" />
+
+        <!-- Saved templates -->
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding CanSaveTemplates}">
+          <ComboBox ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate}" HorizontalAlignment="Stretch"
+                    PlaceholderText="Saved templates" IsEnabled="{Binding HasTemplates}"
+                    ToolTip.Tip="Saved messages for this entity on this profile. Picking one fills in everything below.">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="tpl:SendTemplate">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Grid.Column="1" Classes="btn sm" Content="Save as…" Command="{Binding SaveTemplateCommand}" VerticalAlignment="Center"
+                  ToolTip.Tip="Save everything in this panel as a named template" />
+          <Button Grid.Column="2" Classes="btn ghost sm danger" Content="Delete" Command="{Binding DeleteTemplateCommand}" VerticalAlignment="Center"
+                  ToolTip.Tip="Delete the selected template" />
+        </Grid>
+        <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TemplateStatus}" IsVisible="{Binding HasTemplateStatus}" />
 
         <!-- Fields mode -->
         <StackPanel Spacing="8" IsVisible="{Binding IsFieldsMode}">

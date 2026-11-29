@@ -21,4 +21,13 @@ public interface IDialogService
 
     /// <summary>Asks for one existing file, e.g. a contracts DLL. Returns its local path, or null when cancelled.</summary>
     Task<string?> PickFileAsync(string title, string filterName, string pattern);
+
+    /// <summary>Asks where to save a file. Returns its local path, or null when cancelled.</summary>
+    Task<string?> PickSaveFileAsync(string title, string suggestedName, string filterName, string pattern);
+
+    /// <summary>Asks for a line of text, e.g. a template name. Returns null when cancelled.</summary>
+    Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText);
+
+    /// <summary>Shows the edit-and-resubmit editor modally. Check <see cref="MessageEditorViewModel.Saved"/> afterwards.</summary>
+    Task EditMessageAsync(MessageEditorViewModel editor);
 }
