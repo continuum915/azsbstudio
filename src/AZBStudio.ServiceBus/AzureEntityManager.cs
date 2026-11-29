@@ -14,12 +14,12 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
     {
         await foreach (var queue in admin.GetQueuesAsync(cancellationToken).ConfigureAwait(false))
         {
-            yield return new EntityDescriptor(EntityPath.Queue(queue.Name), EntitySettingsSerializer.Serialize(queue));
+            yield return new EntityDescriptor(EntityPath.Queue(queue.Name), EntitySettingsMapper.ToSettings(queue).ToJson());
         }
 
         await foreach (var topic in admin.GetTopicsAsync(cancellationToken).ConfigureAwait(false))
         {
-            yield return new EntityDescriptor(EntityPath.TopicPath(topic.Name), EntitySettingsSerializer.Serialize(topic));
+            yield return new EntityDescriptor(EntityPath.TopicPath(topic.Name), EntitySettingsMapper.ToSettings(topic).ToJson());
         }
     }
 
@@ -27,11 +27,13 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         string topic,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // Rules travel with their subscription, so routing and search work from the cache alone.
         await foreach (var sub in admin.GetSubscriptionsAsync(topic, cancellationToken).ConfigureAwait(false))
         {
+            var rules = await GetRuleSettingsAsync(topic, sub.SubscriptionName, cancellationToken).ConfigureAwait(false);
             yield return new EntityDescriptor(
                 EntityPath.SubscriptionPath(topic, sub.SubscriptionName),
-                EntitySettingsSerializer.Serialize(sub));
+                EntitySettingsMapper.ToSettings(sub, rules).ToJson());
         }
     }
 
@@ -40,12 +42,23 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         string subscription,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var rule in admin.GetRulesAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
+        foreach (var rule in await GetRuleSettingsAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
         {
             yield return new EntityDescriptor(
                 EntityPath.RulePath(topic, subscription, rule.Name),
-                EntitySettingsSerializer.Serialize(rule));
+                System.Text.Json.JsonSerializer.Serialize(rule));
         }
+    }
+
+    private async Task<IReadOnlyList<RuleSettings>> GetRuleSettingsAsync(string topic, string subscription, CancellationToken cancellationToken)
+    {
+        var rules = new List<RuleSettings>();
+        await foreach (var rule in admin.GetRulesAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
+        {
+            rules.Add(EntitySettingsMapper.ToSettings(rule));
+        }
+
+        return rules;
     }
 
     public async Task<EntityDescriptor?> GetAsync(EntityPath path, CancellationToken cancellationToken = default)
@@ -54,14 +67,15 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         {
             return path.Kind switch
             {
-                EntityKind.Queue => new EntityDescriptor(path, EntitySettingsSerializer.Serialize(
-                    (await admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value)),
-                EntityKind.Topic => new EntityDescriptor(path, EntitySettingsSerializer.Serialize(
-                    (await admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value)),
-                EntityKind.Subscription => new EntityDescriptor(path, EntitySettingsSerializer.Serialize(
-                    (await admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value)),
-                EntityKind.Rule => new EntityDescriptor(path, EntitySettingsSerializer.Serialize(
-                    (await admin.GetRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false)).Value)),
+                EntityKind.Queue => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
+                    (await admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
+                EntityKind.Topic => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
+                    (await admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
+                EntityKind.Subscription => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
+                    (await admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value,
+                    await GetRuleSettingsAsync(path.Topic!, path.Name, cancellationToken).ConfigureAwait(false)).ToJson()),
+                EntityKind.Rule => new EntityDescriptor(path, System.Text.Json.JsonSerializer.Serialize(EntitySettingsMapper.ToSettings(
+                    (await admin.GetRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false)).Value))),
                 _ => throw new ArgumentOutOfRangeException(nameof(path)),
             };
         }

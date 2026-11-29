@@ -145,4 +145,76 @@
   <Style Selector="ListBox.tree ListBoxItem:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Surface2}" />
   </Style>
+  <!-- Tag variants -->
+  <Style Selector="Border.tag.rule"><Setter Property="Background" Value="{DynamicResource RuleBg}" /></Style>
+  <Style Selector="Border.tag.rule > TextBlock"><Setter Property="Foreground" Value="{DynamicResource RuleFg}" /></Style>
+  <Style Selector="Border.tag.fwd"><Setter Property="Background" Value="{DynamicResource AccentSoft}" /></Style>
+  <Style Selector="Border.tag.fwd > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="Border.tag.new"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
+  <Style Selector="Border.tag.new > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.tag.del"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.del > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+
+  <!-- Counts -->
+  <Style Selector="TextBlock.cnt">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontFeatures" Value="+tnum" />
+  </Style>
+  <Style Selector="TextBlock.cnt.bad, TextBlock.bad">
+    <Setter Property="Foreground" Value="{DynamicResource Err}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Removed rows: struck through and dimmed -->
+  <Style Selector="StackPanel.removed">
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+  <Style Selector="StackPanel.removed TextBlock.tname">
+    <Setter Property="TextDecorations" Value="Strikethrough" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+
+  <!-- Tree chevron -->
+  <Style Selector="Button.chev">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Width" Value="22" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <!-- Filter chips -->
+  <Style Selector="ListBox.chips">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem">
+    <Setter Property="Padding" Value="9,2" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
+  </Style>
+  <Style Selector="ListBox.chips ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+    <Setter Property="Foreground" Value="{DynamicResource Surface}" />
+  </Style>
+
+  <!-- Entity tabs -->
+  <Style Selector="TabStrip.tabs TabStripItem">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Padding" Value="12,8" />
+    <Setter Property="MinHeight" Value="36" />
+  </Style>
 </Styles>

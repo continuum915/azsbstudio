@@ -1,4 +1,5 @@
 using AZBStudio.App.Views;
+using AZBStudio.Core.Cache;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
@@ -19,6 +20,7 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton(secrets);
         services.AddSingleton(new SecretStoreStatus(warning));
 
+        services.AddSingleton<IEntityCache>(_ => new SqliteEntityCache(AppPaths.EntityCacheFile));
         services.AddSingleton<ServiceBusClientFactory>();
         services.AddSingleton<IConnectionService, ServiceBusConnectionService>();
         services.AddSingleton<IEmulatorControl, DockerEmulatorControl>();

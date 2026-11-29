@@ -4,12 +4,19 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:AZBStudio.Core.ViewModels"
         xmlns:conv="using:AZBStudio.App.Converters"
+        xmlns:views="using:AZBStudio.App.Views"
         mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
         x:Class="AZBStudio.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         x:Name="Root"
         Title="{Binding WindowTitle}"
         Width="1280" Height="800" MinWidth="900" MinHeight="560">
+
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:EntityDetailViewModel">
+      <views:EntityDetailView />
+    </DataTemplate>
+  </Window.DataTemplates>
 
   <Window.KeyBindings>
     <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
@@ -84,8 +91,8 @@
           </Popup>
         </Panel>
 
-        <TextBox Grid.Column="2" x:Name="SearchBox" Width="360" Text="{Binding SearchText}"
-                 PlaceholderText="Search entities (Ctrl+K)" VerticalAlignment="Center" />
+        <TextBox Grid.Column="2" x:Name="SearchBox" Width="380" Text="{Binding Browser.SearchText}"
+                 PlaceholderText="Search entities, rules, forward targets (Ctrl+K)" VerticalAlignment="Center" />
 
         <TextBlock Grid.Column="4" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
         <Button Grid.Column="5" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
@@ -136,28 +143,63 @@
       </StackPanel>
     </Border>
 
-    <Grid ColumnDefinitions="320,*">
+    <Grid ColumnDefinitions="330,*">
       <!-- Sidebar -->
       <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
         <DockPanel>
-          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,12,14,6">
-            <TextBlock Text="ENTITIES" Classes="section" />
-            <TextBlock Grid.Column="1" Text="{Binding VisibleEntities.Count}" Classes="section" />
-          </Grid>
-          <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,7">
-            <TextBlock Text="{Binding SyncText}" Classes="muted small" />
+          <ListBox DockPanel.Dock="Top" Classes="chips" ItemsSource="{x:Static vm:EntityBrowserViewModel.Chips}"
+                   SelectedItem="{Binding Browser.SelectedChip}" Margin="10,10,10,4">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel ItemSpacing="4" LineSpacing="4" />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FilterChip">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="{Binding SidebarFootText}" Classes="muted small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <Button Grid.Column="1" Classes="btn ghost sm" Content="Clear cache" Command="{Binding ClearCacheCommand}"
+                      ToolTip.Tip="Forget this profile's cached entity list and sync again" />
+            </Grid>
           </Border>
-          <ListBox Classes="tree" ItemsSource="{Binding VisibleEntities}" SelectedItem="{Binding SelectedEntity}">
+          <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:EntityRowViewModel">
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Height="28">
-                  <Border Grid.Column="0" Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}"
-                          Classes.k-sub="{Binding IsSubscription}" Classes.k-rule="{Binding IsRule}" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding KindLetter}" />
-                  </Border>
-                  <TextBlock Grid.Column="1" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="2" Text="{Binding ActiveCountText}" Classes="muted small" VerticalAlignment="Center" />
-                </Grid>
+                <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}">
+                  <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Height="28" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
+                    <Panel Grid.Column="0" Width="22">
+                      <Button Classes="chev" Content="{Binding ChevronGlyph}" IsVisible="{Binding IsTopic}"
+                              Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.ToggleExpandCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="Show subscriptions" />
+                    </Panel>
+                    <Border Grid.Column="1" Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}"
+                            Classes.k-sub="{Binding IsSubscription}" Classes.k-rule="{Binding IsRule}" VerticalAlignment="Center" Margin="0,0,6,0">
+                      <TextBlock Text="{Binding KindLetter}" />
+                    </Border>
+                    <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0,0,0">
+                      <Border Classes="tag rule" IsVisible="{Binding HasFilterTag}"><TextBlock Text="{Binding FilterTag}" /></Border>
+                      <Border Classes="tag fwd" IsVisible="{Binding HasForward}" MaxWidth="120" ToolTip.Tip="{Binding ForwardTag}">
+                        <TextBlock Text="{Binding ForwardTag}" TextTrimming="CharacterEllipsis" />
+                      </Border>
+                      <Border Classes="tag new" IsVisible="{Binding IsNew}"><TextBlock Text="new" /></Border>
+                      <Border Classes="tag del" IsVisible="{Binding IsRemoved}"><TextBlock Text="deleted" /></Border>
+                    </StackPanel>
+                    <TextBlock Grid.Column="4" Text="{Binding ActiveCountText}" Classes="cnt" Margin="8,0,0,0" ToolTip.Tip="Active messages" />
+                    <TextBlock Grid.Column="5" Text="{Binding DeadLetterCountText}" Classes="cnt bad" Margin="6,0,2,0" ToolTip.Tip="Dead-lettered messages" />
+                  </Grid>
+                  <TextBlock Text="{Binding MatchHint}" IsVisible="{Binding HasMatchHint}" Classes="muted small" Margin="51,-4,0,4" TextTrimming="CharacterEllipsis" />
+                  <Grid ColumnDefinitions="*,Auto" Margin="51,-2,0,4"
+                        IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.IsRecentlyRemoved}">
+                    <TextBlock Text="{Binding RemovedText}" Classes="muted small" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="btn sm" Content="Recreate" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
+                  </Grid>
+                </StackPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
@@ -166,20 +208,11 @@
 
       <!-- Main pane -->
       <Panel Grid.Column="1">
-        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
-                    IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNull}}">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding !HasSelection}">
           <TextBlock Text="Pick an entity" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          <TextBlock Text="Choose a queue or topic in the sidebar, or press Ctrl+K to search." Classes="muted" HorizontalAlignment="Center" />
+          <TextBlock Text="Choose a topic or queue in the sidebar, or press Ctrl+K to search names, rules and forward targets." Classes="muted" HorizontalAlignment="Center" />
         </StackPanel>
-        <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1"
-                VerticalAlignment="Top" Padding="20,16,20,14"
-                IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <StackPanel Spacing="6">
-            <TextBlock Text="{Binding SelectedEntity.KindName, FallbackValue=''}" Classes="muted small" />
-            <TextBlock Text="{Binding SelectedEntity.FullPath, FallbackValue=''}" Classes="h1" />
-            <TextBlock Text="Routing, messages and settings tabs arrive in the next milestones." Classes="muted" />
-          </StackPanel>
-        </Border>
+        <ContentControl Content="{Binding Detail}" IsVisible="{Binding HasSelection}" />
       </Panel>
     </Grid>
   </DockPanel>

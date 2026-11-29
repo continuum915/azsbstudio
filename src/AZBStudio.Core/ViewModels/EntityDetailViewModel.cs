@@ -1,0 +1,229 @@
+using System.Globalization;
+using AZBStudio.Core.Entities;
+using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AZBStudio.Core.ViewModels;
+
+public enum EntityTab
+{
+    Routing,
+    Messages,
+    DeadLetter,
+    Rules,
+    Settings,
+}
+
+public sealed record TabItem(EntityTab Tab, string Label);
+
+public sealed record SettingRow(string Label, string Value);
+
+public sealed record Crumb(string Label, EntityPath? Path);
+
+/// <summary>
+/// The main pane for one entity: breadcrumb, title, live stats, and tabs. Every entity opens on
+/// "Routing &amp; send"; topics add Settings, subscriptions add Messages, Dead-letter and Rules,
+/// queues add Messages and Dead-letter.
+/// </summary>
+public sealed partial class EntityDetailViewModel : ViewModelBase
+{
+    private readonly IEntityManager? _entities;
+    private readonly ConnectionProfile? _profile;
+
+    public EntityDetailViewModel(EntityRowViewModel row, IEntityManager? entities, ConnectionProfile? profile = null)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        Row = row;
+        _entities = entities;
+        _profile = profile;
+        Tabs = BuildTabs(row.Kind);
+        SelectedTab = Tabs[0];
+        Settings = BuildSettings(row.Settings);
+        Rules = (row.Settings as SubscriptionSettings)?.Rules.Select(r => new RuleRow(r)).ToList() ?? [];
+        Crumbs = row.Kind == EntityKind.Subscription
+            ? [new Crumb(row.Path.Topic!, EntityPath.TopicPath(row.Path.Topic!)), new Crumb("subscriptions", null)]
+            : [new Crumb(row.KindName + "s", null)];
+    }
+
+    public EntityRowViewModel Row { get; }
+
+    public EntityPath Path => Row.Path;
+
+    public string Title => Row.Name;
+
+    public IReadOnlyList<Crumb> Crumbs { get; }
+
+    public IReadOnlyList<TabItem> Tabs { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
+    public partial TabItem SelectedTab { get; set; }
+
+    public bool IsRoutingTab => SelectedTab.Tab == EntityTab.Routing;
+
+    public bool IsMessagesTab => SelectedTab.Tab == EntityTab.Messages;
+
+    public bool IsDeadLetterTab => SelectedTab.Tab == EntityTab.DeadLetter;
+
+    public bool IsRulesTab => SelectedTab.Tab == EntityTab.Rules;
+
+    public bool IsSettingsTab => SelectedTab.Tab == EntityTab.Settings;
+
+    public IReadOnlyList<SettingRow> Settings { get; }
+
+    public IReadOnlyList<RuleRow> Rules { get; }
+
+    public bool HasStats => Row.HasCounts;
+
+    [ObservableProperty]
+    public partial string? StatsError { get; set; }
+
+    [RelayCommand]
+    private void SelectTab(TabItem? tab)
+    {
+        if (tab is not null)
+        {
+            SelectedTab = tab;
+        }
+    }
+
+    /// <summary>Fetches fresh counts for the header stats.</summary>
+    [RelayCommand]
+    private async Task RefreshStatsAsync(CancellationToken cancellationToken)
+    {
+        if (_entities is null || !Row.HasCounts || Row.IsRemoved)
+        {
+            return;
+        }
+
+        try
+        {
+            Row.Counts = await _entities.GetRuntimeCountsAsync(Path, cancellationToken).ConfigureAwait(true);
+            StatsError = null;
+        }
+#pragma warning disable CA1031
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StatsError = ErrorMessages.Describe(ex, _profile);
+        }
+#pragma warning restore CA1031
+    }
+
+    internal static IReadOnlyList<TabItem> BuildTabs(EntityKind kind)
+    {
+        var tabs = new List<TabItem> { new(EntityTab.Routing, "Routing & send") };
+        if (kind is EntityKind.Queue or EntityKind.Subscription)
+        {
+            tabs.Add(new(EntityTab.Messages, "Messages"));
+            tabs.Add(new(EntityTab.DeadLetter, "Dead-letter"));
+        }
+
+        if (kind == EntityKind.Subscription)
+        {
+            tabs.Add(new(EntityTab.Rules, "Rules"));
+        }
+
+        tabs.Add(new(EntityTab.Settings, "Settings"));
+        return tabs;
+    }
+
+    internal static IReadOnlyList<SettingRow> BuildSettings(EntitySettings? settings)
+    {
+        var rows = new List<SettingRow>();
+        if (settings is null)
+        {
+            return rows;
+        }
+
+        void Add(string label, object? value)
+        {
+            if (value is not null)
+            {
+                rows.Add(new SettingRow(label, FormatValue(value)));
+            }
+        }
+
+        Add("Status", settings.Status);
+        if (settings is ReceivableSettings r)
+        {
+            Add("Forward to", r.ForwardTo ?? "—");
+            Add("Forward dead-letters to", r.ForwardDeadLetteredMessagesTo ?? "—");
+            Add("Max delivery count", r.MaxDeliveryCount);
+            Add("Lock duration", r.LockDuration);
+            Add("Requires session", r.RequiresSession);
+            Add("Dead-letter on expiration", r.DeadLetteringOnMessageExpiration);
+        }
+
+        if (settings is SubscriptionSettings s)
+        {
+            Add("Dead-letter on filter errors", s.DeadLetteringOnFilterEvaluationExceptions);
+            Add("Rules", s.Rules.Count);
+        }
+
+        if (settings is QueueSettings q)
+        {
+            Add("Max size", q.MaxSizeInMegabytes is { } mb ? $"{mb:N0} MB" : null);
+            Add("Duplicate detection", q.RequiresDuplicateDetection);
+            Add("Duplicate detection window", q.RequiresDuplicateDetection ? q.DuplicateDetectionHistoryTimeWindow : null);
+            Add("Partitioned", q.EnablePartitioning);
+        }
+
+        if (settings is TopicSettings t)
+        {
+            Add("Max size", t.MaxSizeInMegabytes is { } mb ? $"{mb:N0} MB" : null);
+            Add("Duplicate detection", t.RequiresDuplicateDetection);
+            Add("Duplicate detection window", t.RequiresDuplicateDetection ? t.DuplicateDetectionHistoryTimeWindow : null);
+            Add("Partitioned", t.EnablePartitioning);
+            Add("Support ordering", t.SupportOrdering);
+        }
+
+        Add("Default message TTL", settings.DefaultMessageTimeToLive);
+        Add("Auto-delete on idle", settings.AutoDeleteOnIdle);
+        Add("Batched operations", settings.EnableBatchedOperations);
+        Add("User metadata", string.IsNullOrEmpty(settings.UserMetadata) ? null : settings.UserMetadata);
+        return rows;
+    }
+
+    internal static string FormatValue(object value) => value switch
+    {
+        bool b => b ? "Yes" : "No",
+        TimeSpan ts when ts >= TimeSpan.FromDays(3650) => "Never",
+        TimeSpan ts => FormatSpan(ts),
+        IFormattable f => f.ToString(null, CultureInfo.CurrentCulture),
+        _ => value.ToString() ?? string.Empty,
+    };
+
+    private static string FormatSpan(TimeSpan ts)
+    {
+        var parts = new List<string>();
+        if (ts.Days > 0) parts.Add($"{ts.Days} d");
+        if (ts.Hours > 0) parts.Add($"{ts.Hours} h");
+        if (ts.Minutes > 0) parts.Add($"{ts.Minutes} min");
+        if (ts.Seconds > 0 || parts.Count == 0) parts.Add($"{ts.Seconds} s");
+        return string.Join(" ", parts);
+    }
+}
+
+/// <summary>A rule on the Rules tab.</summary>
+public sealed class RuleRow(RuleSettings rule)
+{
+    public RuleSettings Rule { get; } = rule;
+
+    public string Name => Rule.Name;
+
+    public string KindLabel => Rule.Filter.Kind switch
+    {
+        FilterKind.Sql => "SQL",
+        FilterKind.Correlation => "Correlation",
+        FilterKind.True => "True",
+        _ => "False",
+    };
+
+    public string Filter => Rule.Filter.Describe();
+
+    public string? Action => Rule.Action;
+
+    public bool HasAction => Rule.Action is not null;
+}
