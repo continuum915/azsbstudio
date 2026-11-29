@@ -39,6 +39,25 @@ dotnet run --project src/AZBStudio.App
 On first launch the app adds a "Local emulator" profile pointing at `localhost` with the emulator's default key.
 Profiles are stored in `AZBStudio/profiles.json` under your app-data folder.
 
+### Secrets
+
+Keys and connection strings never go into `profiles.json`. They are kept in the OS secret store:
+Windows Credential Manager, the macOS login keychain, or the Linux Secret Service through `secret-tool`
+(install `libsecret-tools`). Without one, AZBStudio keeps secrets in memory and shows a warning.
+
+## Local emulator
+
+`emulator/` has a Docker Compose file for the Service Bus emulator and SQL Server, plus a `Config.json`
+with a small routing topology (a fan-out topic, forwarding queues and dead-letter targets).
+
+```sh
+cd emulator
+cp .env.example .env   # read the licence terms, then set ACCEPT_EULA=Y and a SQL password
+docker compose up -d
+```
+
+The default "Local emulator" profile connects to it as is (messaging on 5672, admin API on 5300).
+
 ## License
 
 [MIT](LICENSE)

@@ -1,0 +1,60 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Design tokens from the approved mockup. The app follows the OS light/dark setting. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="Bg" Color="#F4F5F7" />
+      <SolidColorBrush x:Key="Surface" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Surface2" Color="#F0F2F5" />
+      <SolidColorBrush x:Key="Border" Color="#DDE1E7" />
+      <SolidColorBrush x:Key="Text" Color="#15171C" />
+      <SolidColorBrush x:Key="Muted" Color="#566070" />
+      <SolidColorBrush x:Key="Accent" Color="#2457D6" />
+      <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="AccentSoft" Color="#E7EDFC" />
+      <SolidColorBrush x:Key="QueueFg" Color="#2457D6" />
+      <SolidColorBrush x:Key="QueueBg" Color="#E5ECFB" />
+      <SolidColorBrush x:Key="TopicFg" Color="#9C4705" />
+      <SolidColorBrush x:Key="TopicBg" Color="#FBEDDC" />
+      <SolidColorBrush x:Key="SubFg" Color="#0D6B63" />
+      <SolidColorBrush x:Key="SubBg" Color="#DBF2EF" />
+      <SolidColorBrush x:Key="RuleFg" Color="#6A2BD0" />
+      <SolidColorBrush x:Key="RuleBg" Color="#EEE6FB" />
+      <SolidColorBrush x:Key="Ok" Color="#12733A" />
+      <SolidColorBrush x:Key="OkSoft" Color="#E0F3E6" />
+      <SolidColorBrush x:Key="Err" Color="#B42318" />
+      <SolidColorBrush x:Key="ErrSoft" Color="#FCEBE9" />
+      <SolidColorBrush x:Key="Warn" Color="#8A5200" />
+      <SolidColorBrush x:Key="WarnSoft" Color="#FFF3D6" />
+      <SolidColorBrush x:Key="Sel" Color="#E3EBFD" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="Bg" Color="#0F1115" />
+      <SolidColorBrush x:Key="Surface" Color="#171A20" />
+      <SolidColorBrush x:Key="Surface2" Color="#1E222A" />
+      <SolidColorBrush x:Key="Border" Color="#2B313B" />
+      <SolidColorBrush x:Key="Text" Color="#E7E9ED" />
+      <SolidColorBrush x:Key="Muted" Color="#9BA4B3" />
+      <SolidColorBrush x:Key="Accent" Color="#7FA6FF" />
+      <SolidColorBrush x:Key="AccentText" Color="#0F1115" />
+      <SolidColorBrush x:Key="AccentSoft" Color="#1D2840" />
+      <SolidColorBrush x:Key="QueueFg" Color="#8DB0FF" />
+      <SolidColorBrush x:Key="QueueBg" Color="#1C2741" />
+      <SolidColorBrush x:Key="TopicFg" Color="#F2A65A" />
+      <SolidColorBrush x:Key="TopicBg" Color="#3A2814" />
+      <SolidColorBrush x:Key="SubFg" Color="#55D3C6" />
+      <SolidColorBrush x:Key="SubBg" Color="#123330" />
+      <SolidColorBrush x:Key="RuleFg" Color="#BD9AF8" />
+      <SolidColorBrush x:Key="RuleBg" Color="#2A1F40" />
+      <SolidColorBrush x:Key="Ok" Color="#5BD98A" />
+      <SolidColorBrush x:Key="OkSoft" Color="#123020" />
+      <SolidColorBrush x:Key="Err" Color="#FF8A80" />
+      <SolidColorBrush x:Key="ErrSoft" Color="#3A1715" />
+      <SolidColorBrush x:Key="Warn" Color="#F5C451" />
+      <SolidColorBrush x:Key="WarnSoft" Color="#382A0E" />
+      <SolidColorBrush x:Key="Sel" Color="#1F2B45" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+
+  <FontFamily x:Key="MonoFont">JetBrains Mono, Cascadia Mono, Consolas, Menlo, monospace</FontFamily>
+</ResourceDictionary>

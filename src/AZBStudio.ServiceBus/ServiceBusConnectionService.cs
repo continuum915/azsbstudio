@@ -9,29 +9,39 @@ namespace AZBStudio.ServiceBus;
 /// <summary>Opens and tests connections for Azure and emulator profiles.</summary>
 public sealed class ServiceBusConnectionService(ServiceBusClientFactory clientFactory) : IConnectionService
 {
-    public async Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, CancellationToken cancellationToken = default)
+    public async Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, string? secret = null, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var (messaging, admin) = await clientFactory.CreateAsync(profile, cancellationToken).ConfigureAwait(false);
+            var (messaging, admin) = await clientFactory.CreateAsync(profile, secret, cancellationToken).ConfigureAwait(false);
             await using (messaging.ConfigureAwait(false))
             {
-                var properties = await admin.GetNamespacePropertiesAsync(cancellationToken).ConfigureAwait(false);
-                return ConnectionTestResult.Ok($"Connected to {properties.Value.Name}", stopwatch.Elapsed);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                var properties = await admin.GetNamespacePropertiesAsync(timeout.Token).ConfigureAwait(false);
+                return ConnectionTestResult.Ok($"Connected to {properties.Value.Name} in {stopwatch.ElapsedMilliseconds} ms", stopwatch.Elapsed);
             }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ConnectionTestResult.Failed(TimeoutMessage(profile), stopwatch.Elapsed);
         }
 #pragma warning disable CA1031 // A failed test is a result to show, not an exception to throw.
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ConnectionTestResult.Failed(ex.Message, stopwatch.Elapsed);
+            return ConnectionTestResult.Failed(ErrorMessages.Describe(ex, profile), stopwatch.Elapsed);
         }
 #pragma warning restore CA1031
     }
 
+    private static string TimeoutMessage(ConnectionProfile profile) => profile is EmulatorProfile e
+        ? $"No answer from the emulator admin API at {e.Host}:{e.ManagementPort} within 15 s. Is the emulator (2.0 or later) running?"
+        : "No answer within 15 s.";
+
     public async Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default)
     {
-        var (messaging, admin) = await clientFactory.CreateAsync(profile, cancellationToken).ConfigureAwait(false);
+        var (messaging, admin) = await clientFactory.CreateAsync(profile, null, cancellationToken).ConfigureAwait(false);
         return new ServiceBusProfileConnection(profile, messaging, admin);
     }
 

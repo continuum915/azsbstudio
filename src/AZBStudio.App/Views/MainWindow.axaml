@@ -3,79 +3,183 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:AZBStudio.Core.ViewModels"
-        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="760"
+        xmlns:conv="using:AZBStudio.App.Converters"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
         x:Class="AZBStudio.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
+        x:Name="Root"
         Title="{Binding WindowTitle}"
-        Width="1200" Height="760" MinWidth="800" MinHeight="500">
+        Width="1280" Height="800" MinWidth="900" MinHeight="560">
 
   <Window.KeyBindings>
     <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
   </Window.KeyBindings>
 
   <DockPanel>
-    <!-- Status bar -->
-    <Border DockPanel.Dock="Bottom" Classes="statusbar">
-      <TextBlock Text="{Binding StatusText}" FontSize="12" />
+    <!-- Top bar -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,8">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,6,0" VerticalAlignment="Center">
+          <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource Accent}">
+            <TextBlock Text="AZ" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentText}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <TextBlock Text="AZBStudio" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Profile switcher -->
+        <Panel Grid.Column="1">
+          <Button x:Name="ProfileButton" Classes="btn" Command="{Binding ToggleProfileMenuCommand}"
+                  ToolTip.Tip="Switch profile">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Ellipse Width="8" Height="8" Fill="{Binding ActiveProfileDot, Converter={x:Static conv:BrushConverters.FromHex}}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding ActiveProfileName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <TextBlock Text="▾" Classes="muted" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Popup IsOpen="{Binding IsProfileMenuOpen, Mode=TwoWay}" PlacementTarget="{Binding #ProfileButton}"
+                 Placement="BottomEdgeAlignedLeft" IsLightDismissEnabled="True" VerticalOffset="6">
+            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                    CornerRadius="10" Padding="6" Width="380" BoxShadow="0 12 40 0 #2E141820">
+              <StackPanel Spacing="2">
+                <TextBlock Text="PROFILES" Classes="section" Margin="10,6,10,4" />
+                <ItemsControl ItemsSource="{Binding Profiles}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProfileItemViewModel">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <Button Grid.Column="0" Classes="btn ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="10,6" Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).SelectProfileCommand}"
+                                CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                            <Ellipse Width="8" Height="8" Margin="0,5,0,0" VerticalAlignment="Top"
+                                     Fill="{Binding DotColor, Converter={x:Static conv:BrushConverters.FromHex}}" />
+                            <StackPanel Grid.Column="1">
+                              <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                <TextBlock Text="read-only" Classes="small" Foreground="{DynamicResource Err}" IsVisible="{Binding IsReadOnly}" />
+                                <TextBlock Text="✓" Foreground="{DynamicResource Accent}" IsVisible="{Binding IsActive}" />
+                              </StackPanel>
+                              <TextBlock Text="{Binding KindLabel}" Classes="muted small" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </Grid>
+                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                          <Button Classes="btn ghost sm" Content="Edit" ToolTip.Tip="Edit profile"
+                                  Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).EditProfileCommand}"
+                                  CommandParameter="{Binding}" />
+                          <Button Classes="btn ghost sm danger" Content="Delete" ToolTip.Tip="Delete profile"
+                                  Command="{Binding $parent[ItemsControl].((vm:MainWindowViewModel)DataContext).DeleteProfileCommand}"
+                                  CommandParameter="{Binding}" />
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Border Height="1" Background="{DynamicResource Border}" Margin="4,4" />
+                <Button Classes="btn ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Content="+ New profile…" Command="{Binding NewProfileCommand}" />
+              </StackPanel>
+            </Border>
+          </Popup>
+        </Panel>
+
+        <TextBox Grid.Column="2" x:Name="SearchBox" Width="360" Text="{Binding SearchText}"
+                 PlaceholderText="Search entities (Ctrl+K)" VerticalAlignment="Center" />
+
+        <TextBlock Grid.Column="4" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
+        <Button Grid.Column="5" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="↻" />
+            <TextBlock Text="Refresh" />
+          </StackPanel>
+        </Button>
+      </Grid>
     </Border>
 
-    <Grid ColumnDefinitions="320,4,*">
-      <!-- Sidebar: profiles, search and the flattened entity list -->
-      <DockPanel Grid.Column="0">
-        <StackPanel DockPanel.Dock="Top">
-          <TextBlock Classes="section" Text="PROFILES" />
-          <ListBox ItemsSource="{Binding Profiles}"
-                   SelectedItem="{Binding SelectedProfile}"
-                   MaxHeight="200" Margin="4,0">
+    <!-- Banners -->
+    <StackPanel DockPanel.Dock="Top">
+      <Border Classes="banner warn" IsVisible="{Binding SecretWarning, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Text="{Binding SecretWarning}" TextWrapping="Wrap" />
+      </Border>
+      <Border Classes="banner error" IsVisible="{Binding HasError}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="btn sm" Content="Retry" Command="{Binding RetryCommand}" />
+        </Grid>
+      </Border>
+      <Border Classes="banner emu" IsVisible="{Binding IsEmulatorConnected}">
+        <WrapPanel ItemSpacing="10" LineSpacing="6">
+          <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
+                     Text="Local emulator. Entities you create through the API are lost when the container restarts. Save them to Config.json to keep them." />
+          <Button Classes="btn sm" Content="Save to Config.json" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
+          <Button Classes="btn sm" Content="Reset emulator" IsEnabled="False" ToolTip.Tip="Arrives with entity management (M4)" />
+        </WrapPanel>
+      </Border>
+      <Border Classes="banner ro" IsVisible="{Binding IsReadOnlyConnected}">
+        <TextBlock Text="Read-only profile. Send, purge, edit, delete and recreate are disabled." TextWrapping="Wrap" />
+      </Border>
+    </StackPanel>
+
+    <!-- Status bar -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,4">
+      <StackPanel Orientation="Horizontal" Spacing="18">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Ellipse Width="8" Height="8" VerticalAlignment="Center" IsVisible="{Binding IsConnected}"
+                   Fill="{Binding ActiveProfileDot, Converter={x:Static conv:BrushConverters.FromHex}}" />
+          <TextBlock Text="{Binding StatusProfileText}" Classes="small" />
+        </StackPanel>
+        <TextBlock Text="{Binding StatusEntityText}" Classes="muted small" />
+        <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" />
+        <TextBlock Text="{Binding StatusRefreshText}" Classes="muted small" />
+      </StackPanel>
+    </Border>
+
+    <Grid ColumnDefinitions="320,*">
+      <!-- Sidebar -->
+      <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,12,14,6">
+            <TextBlock Text="ENTITIES" Classes="section" />
+            <TextBlock Grid.Column="1" Text="{Binding VisibleEntities.Count}" Classes="section" />
+          </Grid>
+          <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,7">
+            <TextBlock Text="{Binding SyncText}" Classes="muted small" />
+          </Border>
+          <ListBox Classes="tree" ItemsSource="{Binding VisibleEntities}" SelectedItem="{Binding SelectedEntity}">
             <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:ProfileItemViewModel">
-                <StackPanel>
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                  <TextBlock Text="{Binding KindLabel}" Classes="secondary" />
-                </StackPanel>
+              <DataTemplate x:DataType="vm:EntityRowViewModel">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Height="28">
+                  <Border Grid.Column="0" Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}"
+                          Classes.k-sub="{Binding IsSubscription}" Classes.k-rule="{Binding IsRule}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding KindLetter}" />
+                  </Border>
+                  <TextBlock Grid.Column="1" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding ActiveCountText}" Classes="muted small" VerticalAlignment="Center" />
+                </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <Button Content="Connect" Command="{Binding ConnectCommand}"
-                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                  Margin="12,8" />
+        </DockPanel>
+      </Border>
 
-          <TextBlock Classes="section" Text="ENTITIES" />
-          <TextBox x:Name="SearchBox"
-                   Text="{Binding SearchText}"
-                   PlaceholderText="Search entities (Ctrl+K)"
-                   Margin="12,0,12,8" />
+      <!-- Main pane -->
+      <Panel Grid.Column="1">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                    IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNull}}">
+          <TextBlock Text="Pick an entity" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="Choose a queue or topic in the sidebar, or press Ctrl+K to search." Classes="muted" HorizontalAlignment="Center" />
         </StackPanel>
-
-        <!-- Virtualized flat list; subscriptions are indented rows, not nested TreeView items. -->
-        <ListBox ItemsSource="{Binding VisibleEntities}"
-                 SelectedItem="{Binding SelectedEntity}"
-                 Margin="4,0,4,4">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:EntityRowViewModel">
-              <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
-                <TextBlock Grid.Column="0" Text="{Binding Kind}" Classes="secondary" Width="88" />
-                <TextBlock Grid.Column="1" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="2" Text="{Binding Counts.Active, FallbackValue=''}" Classes="secondary" />
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </DockPanel>
-
-      <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
-
-      <!-- Content: entity properties and, later, messages -->
-      <Panel Grid.Column="2" Margin="24">
-        <TextBlock Text="Connect to a profile and pick an entity."
-                   IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNull}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary" />
-        <StackPanel IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="6">
-          <TextBlock Text="{Binding SelectedEntity.FullPath, FallbackValue=''}" FontSize="22" FontWeight="SemiBold" />
-          <TextBlock Text="{Binding SelectedEntity.Kind, FallbackValue=''}" Classes="secondary" />
-          <TextBlock Text="Properties, messages and dead-letter tools arrive in milestones M2 and M3."
-                     Classes="secondary" Margin="0,16,0,0" />
-        </StackPanel>
+        <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1"
+                VerticalAlignment="Top" Padding="20,16,20,14"
+                IsVisible="{Binding SelectedEntity, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding SelectedEntity.KindName, FallbackValue=''}" Classes="muted small" />
+            <TextBlock Text="{Binding SelectedEntity.FullPath, FallbackValue=''}" Classes="h1" />
+            <TextBlock Text="Routing, messages and settings tabs arrive in the next milestones." Classes="muted" />
+          </StackPanel>
+        </Border>
       </Panel>
     </Grid>
   </DockPanel>

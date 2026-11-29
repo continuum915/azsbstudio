@@ -1,0 +1,145 @@
+using System.Runtime.CompilerServices;
+using AZBStudio.Core.Entities;
+using AZBStudio.Core.Messaging;
+using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Services;
+using AZBStudio.Core.ViewModels;
+
+namespace AZBStudio.Tests.Fakes;
+
+internal sealed class FakeProfileStore(params ConnectionProfile[] profiles) : IProfileStore
+{
+    public List<ConnectionProfile> Saved { get; private set; } = [.. profiles];
+
+    public Task<IReadOnlyList<ConnectionProfile>> LoadAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ConnectionProfile>>(Saved.ToList());
+
+    public Task SaveAsync(IReadOnlyList<ConnectionProfile> profiles, CancellationToken cancellationToken = default)
+    {
+        Saved = [.. profiles];
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class FakeDialogService : IDialogService
+{
+    public bool ConfirmResult { get; set; } = true;
+
+    public Func<ProfileEditorViewModel, Task>? OnEditProfile { get; set; }
+
+    public List<string> Confirmations { get; } = [];
+
+    public Task<bool> ConfirmAsync(string title, string message, string confirmLabel, string? typedConfirmation = null)
+    {
+        Confirmations.Add(message);
+        return Task.FromResult(ConfirmResult);
+    }
+
+    public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+
+    public Task EditProfileAsync(ProfileEditorViewModel editor) => OnEditProfile?.Invoke(editor) ?? Task.CompletedTask;
+}
+
+internal sealed class FakeConnectionService(params EntityDescriptor[] entities) : IConnectionService
+{
+    public List<(ConnectionProfile Profile, string? Secret)> Tests { get; } = [];
+
+    public ConnectionTestResult TestResult { get; set; } = ConnectionTestResult.Ok("Connected", TimeSpan.Zero);
+
+    public Exception? ConnectError { get; set; }
+
+    public FakeEntityManager Entities { get; } = new(entities);
+
+    public Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, string? secret = null, CancellationToken cancellationToken = default)
+    {
+        Tests.Add((profile, secret));
+        return Task.FromResult(TestResult);
+    }
+
+    public Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
+        ConnectError is not null
+            ? Task.FromException<IProfileConnection>(ConnectError)
+            : Task.FromResult<IProfileConnection>(new FakeConnection(profile, Entities));
+
+    private sealed class FakeConnection(ConnectionProfile profile, IEntityManager entities) : IProfileConnection
+    {
+        public ConnectionProfile Profile { get; } = profile;
+
+        public IEntityManager Entities { get; } = entities;
+
+        public IMessageService Messages => throw new NotSupportedException();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class FakeEntityManager(IEnumerable<EntityDescriptor> entities) : IEntityManager
+{
+    public List<EntityDescriptor> All { get; } = [.. entities];
+
+    public Dictionary<EntityPath, EntityRuntimeCounts> Counts { get; } = [];
+
+    public int ListCalls { get; private set; }
+
+    public async IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ListCalls++;
+        foreach (var e in All.Where(e => e.Path.Kind is EntityKind.Queue or EntityKind.Topic).ToList())
+        {
+            await Task.Yield();
+            yield return e;
+        }
+    }
+
+    public async IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Subscription && e.Path.Topic == topic).ToList())
+        {
+            await Task.Yield();
+            yield return e;
+        }
+    }
+
+    public async IAsyncEnumerable<EntityDescriptor> ListRulesAsync(string topic, string subscription, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Rule && e.Path.Topic == topic && e.Path.Subscription == subscription).ToList())
+        {
+            await Task.Yield();
+            yield return e;
+        }
+    }
+
+    public Task<EntityDescriptor?> GetAsync(EntityPath path, CancellationToken cancellationToken = default) =>
+        Task.FromResult(All.FirstOrDefault(e => e.Path == path));
+
+    public Task<EntityRuntimeCounts> GetRuntimeCountsAsync(EntityPath path, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Counts.GetValueOrDefault(path) ?? new EntityRuntimeCounts(0, 0, 0, 0, DateTimeOffset.UtcNow));
+
+    public Task<EntityDescriptor> CreateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default)
+    {
+        All.Add(entity);
+        return Task.FromResult(entity);
+    }
+
+    public Task<EntityDescriptor> UpdateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default)
+    {
+        All.RemoveAll(e => e.Path == entity.Path);
+        All.Add(entity);
+        return Task.FromResult(entity);
+    }
+
+    public Task DeleteAsync(EntityPath path, CancellationToken cancellationToken = default)
+    {
+        All.RemoveAll(e => e.Path == path);
+        return Task.CompletedTask;
+    }
+}
+
+internal static class Entities
+{
+    public static EntityDescriptor Queue(string name, string settings = "{}") => new(EntityPath.Queue(name), settings);
+
+    public static EntityDescriptor Topic(string name, string settings = "{}") => new(EntityPath.TopicPath(name), settings);
+
+    public static EntityDescriptor Sub(string topic, string name, string settings = "{}") => new(EntityPath.SubscriptionPath(topic, name), settings);
+}

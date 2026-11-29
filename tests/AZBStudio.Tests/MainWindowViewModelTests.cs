@@ -1,26 +1,65 @@
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
-using AZBStudio.Core.Services;
+using AZBStudio.Core.Secrets;
 using AZBStudio.Core.ViewModels;
+using AZBStudio.Tests.Fakes;
+using E = AZBStudio.Tests.Fakes.Entities;
 
 namespace AZBStudio.Tests;
 
 public class MainWindowViewModelTests
 {
-    private static MainWindowViewModel Create(params ConnectionProfile[] profiles) =>
-        new(new FakeProfileStore(profiles), new FakeConnectionService());
+    private readonly FakeProfileStore _store = new(
+        new EmulatorProfile { Name = "Local" },
+        new AzureProfile { Name = "Prod", ReadOnly = true });
+
+    private readonly InMemorySecretStore _secrets = new();
+    private readonly FakeDialogService _dialogs = new();
+    private readonly FakeConnectionService _connections = new(E.Queue("orders"), E.Queue("billing"), E.Topic("order-events"));
+
+    private MainWindowViewModel Create() => new(_store, _secrets, _connections, _dialogs);
 
     [Fact]
-    public async Task Loads_profiles_and_selects_the_first()
+    public async Task Loading_profiles_connects_to_the_first_and_lists_entities()
     {
-        var vm = Create(new EmulatorProfile { Name = "Local" }, new AzureProfile { Name = "Prod" });
+        var vm = Create();
 
         await vm.LoadProfilesCommand.ExecuteAsync(null);
 
         Assert.Equal(2, vm.Profiles.Count);
-        Assert.Equal("Local", vm.SelectedProfile?.Name);
-        Assert.True(vm.ConnectCommand.CanExecute(null));
-        Assert.False(vm.RefreshCommand.CanExecute(null));
+        Assert.Equal("Local", vm.ActiveProfile?.Name);
+        Assert.True(vm.IsEmulatorConnected);
+        Assert.False(vm.IsReadOnlyConnected);
+        Assert.Equal(3, vm.EntityCount);
+        Assert.NotNull(vm.LastSyncedAt);
+        Assert.True(vm.RefreshCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Switching_to_a_read_only_profile_shows_the_read_only_banner()
+    {
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+
+        await vm.SelectProfileCommand.ExecuteAsync(vm.Profiles[1]);
+
+        Assert.True(vm.IsReadOnlyConnected);
+        Assert.False(vm.IsEmulatorConnected);
+        Assert.True(vm.Profiles[1].IsActive);
+        Assert.False(vm.Profiles[0].IsActive);
+    }
+
+    [Fact]
+    public async Task Connect_failure_shows_an_error_and_no_entities()
+    {
+        _connections.ConnectError = new InvalidOperationException("No secret saved for profile 'Local'.");
+        var vm = Create();
+
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+
+        Assert.Contains("No secret saved", vm.ErrorText, StringComparison.Ordinal);
+        Assert.False(vm.IsConnected);
+        Assert.Empty(vm.VisibleEntities);
     }
 
     [Fact]
@@ -48,19 +87,56 @@ public class MainWindowViewModelTests
         Assert.Null(vm.SelectedEntity);
     }
 
-    private sealed class FakeProfileStore(IReadOnlyList<ConnectionProfile> profiles) : IProfileStore
+    [Fact]
+    public async Task New_profile_is_saved_with_its_secret_and_selected()
     {
-        public Task<IReadOnlyList<ConnectionProfile>> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(profiles);
+        _dialogs.OnEditProfile = editor =>
+        {
+            editor.IsAzure = true;
+            editor.Name = "contoso-dev";
+            editor.ConnectionString = "Endpoint=sb://contoso.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=abc";
+            editor.SaveCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+        var vm = Create();
 
-        public Task SaveAsync(IReadOnlyList<ConnectionProfile> profiles, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        await vm.NewProfileCommand.ExecuteAsync(null);
+
+        var saved = Assert.IsType<AzureProfile>(_store.Saved.Last());
+        Assert.Equal("contoso.servicebus.windows.net", saved.FullyQualifiedNamespace);
+        Assert.StartsWith("Endpoint=sb://contoso", await _secrets.GetAsync(saved.SecretKey, TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal("contoso-dev", vm.ActiveProfile?.Name);
     }
 
-    private sealed class FakeConnectionService : IConnectionService
+    [Fact]
+    public async Task Cancelled_edit_changes_nothing()
     {
-        public Task<ConnectionTestResult> TestAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ConnectionTestResult.Ok("ok", TimeSpan.Zero));
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        _dialogs.OnEditProfile = editor =>
+        {
+            editor.Name = "renamed";
+            editor.CancelCommand.Execute(null);
+            return Task.CompletedTask;
+        };
 
-        public Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        await vm.EditProfileCommand.ExecuteAsync(vm.Profiles[0]);
+
+        Assert.Equal("Local", _store.Saved[0].Name);
+    }
+
+    [Fact]
+    public async Task Deleting_a_profile_removes_it_and_its_secret_after_confirmation()
+    {
+        var vm = Create();
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+        var prod = vm.Profiles[1];
+        await _secrets.SetAsync(prod.Profile.SecretKey, "cs", TestContext.Current.CancellationToken);
+
+        await vm.DeleteProfileCommand.ExecuteAsync(prod);
+
+        Assert.Single(_store.Saved);
+        Assert.Null(await _secrets.GetAsync(prod.Profile.SecretKey, TestContext.Current.CancellationToken));
+        Assert.Contains("Prod", _dialogs.Confirmations.Single(), StringComparison.Ordinal);
     }
 }
