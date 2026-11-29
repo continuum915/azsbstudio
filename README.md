@@ -4,9 +4,9 @@ A fast, cross-platform desktop explorer for Azure Service Bus, built with .NET 1
 It treats the local [Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator)
 as a first-class target alongside Azure namespaces, and stays responsive on namespaces with 500+ queues and topics.
 
-> Status: early scaffold. The shell, profile model and service contracts are in place; features land milestone by milestone.
+> Status: feature-complete for v1 and covered by unit tests; not yet exercised against a live emulator or namespace.
 
-## Planned for v1
+## Features
 
 - Connection profiles for the local emulator and Azure (connection string or Entra ID), with secrets in the OS secret store.
 - Instant entity tree from a per-profile SQLite cache, reconciled in the background; removed entities stay greyed out and a 7-day "Recently removed" filter offers one-click recreate.

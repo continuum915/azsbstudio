@@ -86,4 +86,196 @@ internal static class EntitySettingsMapper
         },
         _ => FilterSettings.True,
     };
+
+    // ---- Back to the SDK, for create, update and recreate ----
+
+    /// <summary>A duration is only sent when set and not the "never" sentinel the service reports.</summary>
+    private static bool IsSet(TimeSpan? value) => value is { } v && v > TimeSpan.Zero && v < TimeSpan.FromDays(3650);
+
+    public static CreateQueueOptions ToCreateOptions(string name, QueueSettings s)
+    {
+        var o = new CreateQueueOptions(name)
+        {
+            RequiresSession = s.RequiresSession,
+            RequiresDuplicateDetection = s.RequiresDuplicateDetection,
+            EnablePartitioning = s.EnablePartitioning,
+        };
+        if (s.MaxSizeInMegabytes is { } mb && mb > 0)
+        {
+            o.MaxSizeInMegabytes = mb;
+        }
+
+        if (IsSet(s.DuplicateDetectionHistoryTimeWindow) && s.RequiresDuplicateDetection)
+        {
+            o.DuplicateDetectionHistoryTimeWindow = s.DuplicateDetectionHistoryTimeWindow!.Value;
+        }
+
+        ApplyQueue(s, v => o.DefaultMessageTimeToLive = v, v => o.AutoDeleteOnIdle = v, v => o.LockDuration = v);
+        o.EnableBatchedOperations = s.EnableBatchedOperations;
+        o.UserMetadata = s.UserMetadata;
+        o.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
+        o.MaxDeliveryCount = s.MaxDeliveryCount;
+        o.ForwardTo = s.ForwardTo;
+        o.ForwardDeadLetteredMessagesTo = s.ForwardDeadLetteredMessagesTo;
+        return o;
+    }
+
+    public static void Apply(QueueProperties q, QueueSettings s)
+    {
+        ApplyQueue(s, v => q.DefaultMessageTimeToLive = v, v => q.AutoDeleteOnIdle = v, v => q.LockDuration = v);
+        q.EnableBatchedOperations = s.EnableBatchedOperations;
+        q.UserMetadata = s.UserMetadata;
+        q.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
+        q.MaxDeliveryCount = s.MaxDeliveryCount;
+        q.ForwardTo = s.ForwardTo;
+        q.ForwardDeadLetteredMessagesTo = s.ForwardDeadLetteredMessagesTo;
+        if (s.RequiresDuplicateDetection && IsSet(s.DuplicateDetectionHistoryTimeWindow))
+        {
+            q.DuplicateDetectionHistoryTimeWindow = s.DuplicateDetectionHistoryTimeWindow!.Value;
+        }
+    }
+
+    public static CreateTopicOptions ToCreateOptions(string name, TopicSettings s)
+    {
+        var o = new CreateTopicOptions(name)
+        {
+            RequiresDuplicateDetection = s.RequiresDuplicateDetection,
+            EnablePartitioning = s.EnablePartitioning,
+            SupportOrdering = s.SupportOrdering,
+            EnableBatchedOperations = s.EnableBatchedOperations,
+            UserMetadata = s.UserMetadata,
+        };
+        if (s.MaxSizeInMegabytes is { } mb && mb > 0)
+        {
+            o.MaxSizeInMegabytes = mb;
+        }
+
+        if (IsSet(s.DefaultMessageTimeToLive))
+        {
+            o.DefaultMessageTimeToLive = s.DefaultMessageTimeToLive!.Value;
+        }
+
+        if (IsSet(s.AutoDeleteOnIdle))
+        {
+            o.AutoDeleteOnIdle = s.AutoDeleteOnIdle!.Value;
+        }
+
+        if (s.RequiresDuplicateDetection && IsSet(s.DuplicateDetectionHistoryTimeWindow))
+        {
+            o.DuplicateDetectionHistoryTimeWindow = s.DuplicateDetectionHistoryTimeWindow!.Value;
+        }
+
+        return o;
+    }
+
+    public static void Apply(TopicProperties t, TopicSettings s)
+    {
+        if (IsSet(s.DefaultMessageTimeToLive))
+        {
+            t.DefaultMessageTimeToLive = s.DefaultMessageTimeToLive!.Value;
+        }
+
+        if (IsSet(s.AutoDeleteOnIdle))
+        {
+            t.AutoDeleteOnIdle = s.AutoDeleteOnIdle!.Value;
+        }
+
+        t.EnableBatchedOperations = s.EnableBatchedOperations;
+        t.UserMetadata = s.UserMetadata;
+        t.SupportOrdering = s.SupportOrdering;
+    }
+
+    public static CreateSubscriptionOptions ToCreateOptions(string topic, string name, SubscriptionSettings s)
+    {
+        var o = new CreateSubscriptionOptions(topic, name)
+        {
+            RequiresSession = s.RequiresSession,
+            EnableDeadLetteringOnFilterEvaluationExceptions = s.DeadLetteringOnFilterEvaluationExceptions,
+        };
+        ApplyQueue(s, v => o.DefaultMessageTimeToLive = v, v => o.AutoDeleteOnIdle = v, v => o.LockDuration = v);
+        o.EnableBatchedOperations = s.EnableBatchedOperations;
+        o.UserMetadata = s.UserMetadata;
+        o.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
+        o.MaxDeliveryCount = s.MaxDeliveryCount;
+        o.ForwardTo = s.ForwardTo;
+        o.ForwardDeadLetteredMessagesTo = s.ForwardDeadLetteredMessagesTo;
+        return o;
+    }
+
+    public static void Apply(SubscriptionProperties p, SubscriptionSettings s)
+    {
+        ApplyQueue(s, v => p.DefaultMessageTimeToLive = v, v => p.AutoDeleteOnIdle = v, v => p.LockDuration = v);
+        p.EnableBatchedOperations = s.EnableBatchedOperations;
+        p.UserMetadata = s.UserMetadata;
+        p.DeadLetteringOnMessageExpiration = s.DeadLetteringOnMessageExpiration;
+        p.EnableDeadLetteringOnFilterEvaluationExceptions = s.DeadLetteringOnFilterEvaluationExceptions;
+        p.MaxDeliveryCount = s.MaxDeliveryCount;
+        p.ForwardTo = s.ForwardTo;
+        p.ForwardDeadLetteredMessagesTo = s.ForwardDeadLetteredMessagesTo;
+    }
+
+    public static CreateRuleOptions ToCreateOptions(RuleSettings rule) => new(rule.Name, ToSdkFilter(rule.Filter))
+    {
+        Action = string.IsNullOrWhiteSpace(rule.Action) ? null : new SqlRuleAction(rule.Action),
+    };
+
+    public static RuleFilter ToSdkFilter(FilterSettings filter)
+    {
+        switch (filter.Kind)
+        {
+            case FilterKind.False:
+                return new FalseRuleFilter();
+            case FilterKind.Sql:
+                return new SqlRuleFilter(filter.SqlExpression ?? "1=1");
+            case FilterKind.Correlation:
+                var c = filter.Correlation ?? new CorrelationFilterSettings();
+                var sdk = new CorrelationRuleFilter
+                {
+                    CorrelationId = c.CorrelationId,
+                    MessageId = c.MessageId,
+                    To = c.To,
+                    ReplyTo = c.ReplyTo,
+                    Subject = c.Subject,
+                    SessionId = c.SessionId,
+                    ReplyToSessionId = c.ReplyToSessionId,
+                    ContentType = c.ContentType,
+                };
+                foreach (var p in c.Properties)
+                {
+                    sdk.ApplicationProperties[p.Name] = TypedValue(p);
+                }
+
+                return sdk;
+            default:
+                return new TrueRuleFilter();
+        }
+    }
+
+    /// <summary>Restores a correlation property's original type, so a recreated filter matches the same messages.</summary>
+    internal static object TypedValue(CorrelationProperty p) => p.Type switch
+    {
+        "Int32" when int.TryParse(p.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) => i,
+        "Int64" when long.TryParse(p.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) => l,
+        "Double" when double.TryParse(p.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
+        "Boolean" when bool.TryParse(p.Value, out var b) => b,
+        _ => p.Value,
+    };
+
+    private static void ApplyQueue(EntitySettings s, Action<TimeSpan> ttl, Action<TimeSpan> idle, Action<TimeSpan> lockDuration)
+    {
+        if (IsSet(s.DefaultMessageTimeToLive))
+        {
+            ttl(s.DefaultMessageTimeToLive!.Value);
+        }
+
+        if (IsSet(s.AutoDeleteOnIdle))
+        {
+            idle(s.AutoDeleteOnIdle!.Value);
+        }
+
+        if (s is ReceivableSettings r && r.LockDuration is { } l && l > TimeSpan.Zero)
+        {
+            lockDuration(l);
+        }
+    }
 }

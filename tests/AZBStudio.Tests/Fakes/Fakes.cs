@@ -27,6 +27,10 @@ internal sealed class FakeDialogService : IDialogService
 
     public Func<ProfileEditorViewModel, Task>? OnEditProfile { get; set; }
 
+    public Func<EntityEditorViewModel, Task>? OnEditEntity { get; set; }
+
+    public List<string> Errors { get; } = [];
+
     public List<string> Confirmations { get; } = [];
 
     public Task<bool> ConfirmAsync(string title, string message, string confirmLabel, string? typedConfirmation = null)
@@ -35,9 +39,15 @@ internal sealed class FakeDialogService : IDialogService
         return Task.FromResult(ConfirmResult);
     }
 
-    public Task ShowErrorAsync(string title, string message) => Task.CompletedTask;
+    public Task ShowErrorAsync(string title, string message)
+    {
+        Errors.Add(message);
+        return Task.CompletedTask;
+    }
 
     public Task EditProfileAsync(ProfileEditorViewModel editor) => OnEditProfile?.Invoke(editor) ?? Task.CompletedTask;
+
+    public Task EditEntityAsync(EntityEditorViewModel editor) => OnEditEntity?.Invoke(editor) ?? Task.CompletedTask;
 }
 
 internal sealed class FakeConnectionService(params EntityDescriptor[] entities) : IConnectionService

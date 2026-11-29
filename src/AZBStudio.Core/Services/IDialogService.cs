@@ -15,4 +15,7 @@ public interface IDialogService
 
     /// <summary>Shows the profile editor modally. Check <see cref="ProfileEditorViewModel.Saved"/> afterwards.</summary>
     Task EditProfileAsync(ProfileEditorViewModel editor);
+
+    /// <summary>Shows the entity editor modally. Check <see cref="EntityEditorViewModel.Saved"/> afterwards.</summary>
+    Task EditEntityAsync(EntityEditorViewModel editor);
 }

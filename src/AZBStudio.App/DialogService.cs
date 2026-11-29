@@ -34,4 +34,12 @@ internal sealed class DialogService : IDialogService
             await new ProfileEditorWindow(editor).ShowDialog(owner);
         }
     }
+
+    public async Task EditEntityAsync(EntityEditorViewModel editor)
+    {
+        if (Owner is { } owner)
+        {
+            await new EntityEditorWindow(editor).ShowDialog(owner);
+        }
+    }
 }
