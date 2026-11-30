@@ -33,9 +33,13 @@ internal sealed class FakeDialogService : IDialogService
 
     public List<string> Confirmations { get; } = [];
 
+    /// <summary>What each confirmation asked to be typed (null when nothing).</summary>
+    public List<string?> TypedConfirmations { get; } = [];
+
     public Task<bool> ConfirmAsync(string title, string message, string confirmLabel, string? typedConfirmation = null)
     {
         Confirmations.Add(message);
+        TypedConfirmations.Add(typedConfirmation);
         return Task.FromResult(ConfirmResult);
     }
 
@@ -244,6 +248,49 @@ internal sealed class FakeMessageService : IMessageService
         return Task.CompletedTask;
     }
 
+    /// <summary>Every schedule call: where, when, and the sequence numbers handed back.</summary>
+    public List<(EntityPath Path, OutgoingMessage Message, DateTimeOffset At, long Sequence)> Scheduled { get; } = [];
+
+    public List<(EntityPath Path, IReadOnlyList<long> Sequences)> Cancelled { get; } = [];
+
+    public long NextSequence { get; set; } = 1000;
+
+    /// <summary>Scheduling on a queue also puts a peekable scheduled message there, as Service Bus does.</summary>
+    public Task<IReadOnlyList<long>> ScheduleAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, DateTimeOffset enqueueAt, CancellationToken cancellationToken = default)
+    {
+        if (SendError is not null)
+        {
+            return Task.FromException<IReadOnlyList<long>>(SendError);
+        }
+
+        var sequences = new List<long>();
+        foreach (var m in messages)
+        {
+            var seq = NextSequence++;
+            sequences.Add(seq);
+            Scheduled.Add((path, m, enqueueAt, seq));
+            if (path.Kind == EntityKind.Queue)
+            {
+                Queue(path).Add(new ServiceBusMessageView(seq, m.MessageId, m.CorrelationId, m.SessionId, m.Subject, m.ContentType, enqueueAt, enqueueAt, 0, null, null,
+                    m.ApplicationProperties, m.Body)
+                { State = MessageState.Scheduled });
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<long>>(sequences);
+    }
+
+    public Task<int> CancelScheduledAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    {
+        Cancelled.Add((path, sequenceNumbers));
+        var target = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
+        var n = Queue(target).RemoveAll(m => m.State == MessageState.Scheduled && sequenceNumbers.Contains(m.SequenceNumber));
+        return Task.FromResult(target.Kind == EntityKind.Topic ? sequenceNumbers.Count : n);
+    }
+
+    public static ServiceBusMessageView ScheduledMessage(long seq, DateTimeOffset at, string? subject = null, string body = "{}") =>
+        Message(seq, subject, body) with { ScheduledEnqueueTime = at, State = MessageState.Scheduled };
+
     /// <summary>Every resubmit call: the sequence numbers asked for and the edit applied.</summary>
     public List<(EntityPath Path, IReadOnlyList<long> Sequences, MessageEdit? Edit)> Resubmits { get; } = [];
 
@@ -290,4 +337,16 @@ internal sealed class FakeMessageService : IMessageService
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>A clock that stays where it's put, in a fixed time zone.</summary>
+internal sealed class FixedTime(DateTimeOffset now, TimeSpan? offset = null) : TimeProvider
+{
+    private readonly TimeZoneInfo _zone = TimeZoneInfo.CreateCustomTimeZone("Test", offset ?? TimeSpan.FromHours(1), "Test", "Test");
+
+    public DateTimeOffset Now { get; set; } = now;
+
+    public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
+
+    public override TimeZoneInfo LocalTimeZone => _zone;
 }

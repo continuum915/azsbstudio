@@ -4,6 +4,7 @@ using AZBStudio.Core.Entities;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
+using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
@@ -25,6 +26,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IEntityCache _cache;
     private readonly EntitySyncService _sync;
     private readonly ISendTemplateStore? _templates;
+    private readonly IScheduledLog? _scheduledLog;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -38,9 +40,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEntityCache cache,
         SecretStoreStatus? secretStatus = null,
         IEmulatorControl? emulator = null,
-        ISendTemplateStore? templates = null)
+        ISendTemplateStore? templates = null,
+        IScheduledLog? scheduledLog = null)
     {
         _templates = templates;
+        _scheduledLog = scheduledLog;
         _profileStore = profileStore;
         _secrets = secrets;
         _connectionService = connectionService;
@@ -125,7 +129,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         RoutingMap = null;
         Browser.SelectedRow = null;
-        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive);
+        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled);
     }
 
     [RelayCommand]
@@ -172,6 +176,20 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (!Browser.Reveal(path))
         {
             StatusMessage = $"{path} isn't in this namespace.";
+        }
+    }
+
+    /// <summary>Opens a queue or topic on its Scheduled tab.</summary>
+    public void ShowScheduled(EntityPath path)
+    {
+        if (Detail?.Path != path)
+        {
+            Navigate(path);
+        }
+
+        if (Detail?.Path == path)
+        {
+            Detail.ShowScheduled();
         }
     }
 
@@ -385,6 +403,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await _templates.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
         }
 
+        if (_scheduledLog is not null)
+        {
+            await _scheduledLog.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+        }
+
         if (ReferenceEquals(ActiveProfile, profile))
         {
             await DisconnectAsync().ConfigureAwait(true);
@@ -588,8 +611,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         Dashboard = null;
         var routing = row.IsRemoved || row.IsRule
             ? null
-            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates);
-        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate);
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate, _scheduledLog);
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
 

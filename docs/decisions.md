@@ -198,6 +198,39 @@ so later changes can tell what they would be undoing.
 - **Templates live in `templates.json`** in the app-data folder, written through a temp file. A damaged file is moved
   aside as `templates.json.bad` rather than blocking the send panel. Deleting a profile deletes its templates.
 
+## Scheduled messages
+
+- **Queues are listed by peeking.** Peek returns scheduled messages with their state, so the Scheduled tab reads the
+  queue through (up to 5,000 messages, like "Search all") and keeps the ones still waiting, soonest first.
+- **"Still waiting" means scheduled state and a time in the future.** The emulator leaves a message marked scheduled
+  after it has been enqueued (seen in testing), so the time decides. The emulator's peek-based counts use the same rule
+  and now report scheduled messages separately from active ones.
+- **Topics use a local log.** Service Bus holds a topic's scheduled messages on the topic, where nothing can peek them
+  (subscriptions only see them once they're enqueued, confirmed on the emulator). So every send scheduled from
+  AZBStudio is noted in `scheduled.json` in the app-data folder (per profile and target: sequence number, time,
+  subject, message ID, MassTransit type and the start of the body), and a topic's Scheduled tab lists those. Entries
+  are forgotten once their time passes or they're cancelled, a damaged file is set aside as `scheduled.json.bad`, and
+  deleting a profile deletes its entries. "Cancel by sequence number" covers anything scheduled elsewhere, and the tab
+  says plainly that the list may be incomplete, with Service Bus's own count on Azure.
+- **Subscriptions have no Scheduled tab.** Their send panel schedules on the topic, says so in the preview, and "View
+  scheduled" opens the topic. On the dashboard a subscription's scheduled count shows "–".
+- **"Send later" box:** a delay (`+10m`, `1h30m`, `in 2 hours`, `2d`), a time (`14:30`; tomorrow if it has passed),
+  `today` or `tomorrow` with a time, a local date and time, or an ISO time with an offset. Local times use the
+  computer's time zone; a time the clocks skip is refused, and one that happens twice takes the first. A delay counts
+  from the moment Schedule is pressed, not when it was typed. Quick picks: +1m, +15m, +1h, +1d, tomorrow 09:00.
+- **Templates don't keep the schedule.** A template is what to send; when is decided each time.
+- **Cancelling** confirms with the entity and profile, and "Cancel all" on Azure needs the entity name typed, like
+  purge. The emulator never reports a sequence number it couldn't find, so on queues the list is read again afterwards
+  and anything still there counts as not cancelled. Read-only profiles can list but not cancel or reschedule.
+- **Reschedule** schedules a copy for the new time first, then cancels the original, so a failure part-way leaves two
+  rather than none. The copy gets a new message ID when duplicate detection is on, as resubmit does. Topic entries have
+  no body to copy, so only queues can be rescheduled.
+- **"Edit and send" from the Scheduled tab** loads the message with "Send later" set to its time; the original stays
+  scheduled until it's cancelled. The Messages tab tags peeked scheduled messages with their time.
+- **Dashboard:** topics are listed on Azure for their scheduled count (active and dead-letter show "–"), a non-zero
+  scheduled count links to that entity's Scheduled tab, and there is a "Most scheduled" sort. On the emulator topics
+  are left out, because it reports no counts and a topic's scheduled messages can't be peeked.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and

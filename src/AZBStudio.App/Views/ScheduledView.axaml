@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.ScheduledView"
+             x:DataType="vm:ScheduledMessagesViewModel">
+  <StackPanel Spacing="10">
+    <Border Classes="card" Padding="14,12" IsVisible="{Binding IsTopic}">
+      <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding TopicNote}" />
+    </Border>
+    <!-- Toolbar -->
+    <WrapPanel ItemSpacing="8" LineSpacing="6">
+      <Button Classes="btn" Content="↻ Refresh" Command="{Binding RefreshCommand}"
+              ToolTip.Tip="List the messages still waiting for their scheduled time" />
+      <Button Classes="btn danger" Content="{Binding CancelLabel}" Command="{Binding CancelCommand}"
+              ToolTip.Tip="Cancel the checked messages (or the selected one) so they're never enqueued" />
+      <Button Classes="btn danger" Content="Cancel all…" Command="{Binding CancelAllCommand}"
+              ToolTip.Tip="Cancel every scheduled message listed here" />
+      <Button Classes="btn" Content="Cancel by sequence number…" Command="{Binding CancelBySequenceCommand}"
+              ToolTip.Tip="Cancel messages scheduled elsewhere, using the sequence numbers the sender got back" />
+      <TextBlock Classes="muted small" Text="{Binding CountText}" VerticalAlignment="Center" />
+    </WrapPanel>
+    <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding ModifyDisabledReason}"
+               IsVisible="{Binding ModifyDisabledReason, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding Status}" IsVisible="{Binding HasStatus}" Classes.bad="{Binding StatusIsError}" />
+
+    <Border Classes="card" Padding="14,12" IsVisible="{Binding IsEmpty}">
+      <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding EmptyText}" />
+    </Border>
+
+    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}">
+      <!-- List -->
+      <Border Classes="card" Padding="0" VerticalAlignment="Top">
+        <DockPanel>
+          <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,6">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="btn ghost sm" Content="Check all" Command="{Binding CheckAllCommand}" />
+              <TextBlock Classes="muted small" VerticalAlignment="Center">
+                <Run Text="{Binding CheckedCount}" /><Run Text=" checked" />
+              </TextBlock>
+            </StackPanel>
+          </Border>
+          <ListBox Classes="msgs" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" MaxHeight="560" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScheduledRowViewModel">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="0,4">
+                  <CheckBox IsChecked="{Binding IsChecked}" VerticalAlignment="Center" MinWidth="0" Padding="0" />
+                  <TextBlock Grid.Column="1" Classes="mono small muted" Text="{Binding SequenceText}" VerticalAlignment="Center" MinWidth="40" />
+                  <StackPanel Grid.Column="2" Spacing="1">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                      <Border Classes="tag mt" IsVisible="{Binding IsMassTransit}" ToolTip.Tip="MassTransit message"><TextBlock Text="MT" /></Border>
+                    </StackPanel>
+                    <TextBlock Classes="muted small" Text="{Binding BodyPreview}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="3" HorizontalAlignment="Right">
+                    <TextBlock Classes="small" Text="{Binding WhenText}" HorizontalAlignment="Right" />
+                    <TextBlock Classes="muted small" Text="{Binding RelativeText}" HorizontalAlignment="Right" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+
+      <!-- Detail -->
+      <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding HasSelection}">
+        <StackPanel Spacing="8">
+          <WrapPanel ItemSpacing="6" LineSpacing="6" IsVisible="{Binding HasSelectedMessage}">
+            <Button Classes="btn sm" Content="Reschedule…" Command="{Binding RescheduleCommand}"
+                    ToolTip.Tip="Schedule a copy for another time, then cancel this one" />
+            <Button Classes="btn sm" Content="Edit and send" Command="{Binding EditAndSendCommand}" IsVisible="{Binding CanEditAndSendAny}"
+                    ToolTip.Tip="Open Routing &amp; send with this message loaded and Send later set to its time. The original stays scheduled." />
+          </WrapPanel>
+          <TextBlock Classes="section" Text="Properties" />
+          <ItemsControl ItemsSource="{Binding SelectedProperties}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PropertyRow">
+                <Grid ColumnDefinitions="140,*" Margin="0,2">
+                  <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                  <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="section" Text="Body" />
+          <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8">
+            <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
+          </Border>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </StackPanel>
+</UserControl>

@@ -34,7 +34,7 @@ public sealed class DashboardAndTemplatesTests : IDisposable
         navigate);
 
     [Fact]
-    public async Task Lists_queues_and_subscriptions_with_totals()
+    public async Task Lists_queues_subscriptions_and_topics_with_totals()
     {
         _counts[EntityPath.Queue("orders")] = C(5, 2, 1);
         _counts[EntityPath.SubscriptionPath("events", "audit")] = C(3, 0);
@@ -42,7 +42,7 @@ public sealed class DashboardAndTemplatesTests : IDisposable
 
         await vm.RefreshCommand.ExecuteAsync(null);
 
-        Assert.Equal(3, vm.AllRows.Count); // the topic has no counts of its own
+        Assert.Equal(4, vm.AllRows.Count); // the topic is listed for its scheduled count
         Assert.Equal(8, vm.TotalActive);
         Assert.Equal(2, vm.TotalDeadLetter);
         Assert.Equal(1, vm.TotalScheduled);
@@ -128,11 +128,11 @@ public sealed class DashboardAndTemplatesTests : IDisposable
         vm.SelectedSort = DashboardViewModel.Sorts.Single(s => s.Sort == DashboardSort.Active);
         Assert.Equal("payments", vm.Rows[0].Name);
         vm.SelectedSort = DashboardViewModel.Sorts.Single(s => s.Sort == DashboardSort.Name);
-        Assert.Equal(["events / audit", "orders", "payments"], vm.Rows.Select(r => r.Name));
+        Assert.Equal(["events", "events / audit", "orders", "payments"], vm.Rows.Select(r => r.Name));
 
         vm.HideEmpty = true;
         Assert.Equal(["orders", "payments"], vm.Rows.Select(r => r.Name));
-        Assert.Equal("2 of 3 entities", vm.CountText);
+        Assert.Equal("2 of 4 entities", vm.CountText);
 
         vm.FilterText = "PAY";
         Assert.Equal(["payments"], vm.Rows.Select(r => r.Name));

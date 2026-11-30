@@ -6,8 +6,9 @@ namespace AZBStudio.ServiceBus;
 
 /// <summary>
 /// The emulator answers runtime-properties calls but always reports zero messages. This wrapper
-/// counts active and dead-lettered messages by peeking instead, up to <see cref="MaxCounted"/>
-/// each, which is cheap at emulator scale. Everything else passes through.
+/// counts active, scheduled and dead-lettered messages by peeking instead, up to <see cref="MaxCounted"/>
+/// each, which is cheap at emulator scale. A topic's scheduled messages can't be peeked, so topics keep
+/// what the emulator reports. Everything else passes through.
 /// </summary>
 internal sealed class EmulatorCountingEntityManager(IEntityManager inner, ServiceBusClient client) : IEntityManager
 {
@@ -36,12 +37,18 @@ internal sealed class EmulatorCountingEntityManager(IEntityManager inner, Servic
             return reported;
         }
 
-        var active = await CountAsync(path, SubQueue.None, cancellationToken).ConfigureAwait(false);
-        var dead = await CountAsync(path, SubQueue.DeadLetter, cancellationToken).ConfigureAwait(false);
-        return reported with { Active = Math.Max(active, reported.Active), DeadLetter = Math.Max(dead, reported.DeadLetter) };
+        var (all, scheduled) = await CountAsync(path, SubQueue.None, cancellationToken).ConfigureAwait(false);
+        var (dead, _) = await CountAsync(path, SubQueue.DeadLetter, cancellationToken).ConfigureAwait(false);
+        return reported with
+        {
+            Active = Math.Max(all - scheduled, reported.Active),
+            DeadLetter = Math.Max(dead, reported.DeadLetter),
+            Scheduled = Math.Max(scheduled, reported.Scheduled),
+        };
     }
 
-    private async Task<long> CountAsync(EntityPath path, SubQueue subQueue, CancellationToken cancellationToken)
+    /// <summary>Counts every message peeked, and how many of them are still waiting for their scheduled time.</summary>
+    private async Task<(long All, long Scheduled)> CountAsync(EntityPath path, SubQueue subQueue, CancellationToken cancellationToken)
     {
         var options = new ServiceBusReceiverOptions { SubQueue = subQueue };
         var receiver = path.Kind == EntityKind.Queue
@@ -50,7 +57,9 @@ internal sealed class EmulatorCountingEntityManager(IEntityManager inner, Servic
         await using (receiver.ConfigureAwait(false))
         {
             long count = 0;
+            long scheduled = 0;
             long? from = null;
+            var now = DateTimeOffset.UtcNow;
             try
             {
                 while (count < MaxCounted)
@@ -62,15 +71,17 @@ internal sealed class EmulatorCountingEntityManager(IEntityManager inner, Servic
                     }
 
                     count += page.Count;
+                    // The emulator keeps the scheduled state after enqueueing, so the time decides.
+                    scheduled += page.Count(m => m.State == ServiceBusMessageState.Scheduled && m.ScheduledEnqueueTime > now);
                     from = page[^1].SequenceNumber + 1;
                 }
             }
             catch (InvalidOperationException ex) when (ex.Message.Contains("auto-forwarding", StringComparison.OrdinalIgnoreCase))
             {
-                return 0; // Forwarded on arrival, so nothing is held here.
+                return (0, 0); // Forwarded on arrival, so nothing is held here.
             }
 
-            return count;
+            return (count, scheduled);
         }
     }
 }
