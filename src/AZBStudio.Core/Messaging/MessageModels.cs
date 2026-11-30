@@ -8,6 +8,14 @@ public enum SubQueue
     TransferDeadLetter,
 }
 
+/// <summary>Where a message is in its life: available, deferred, or held until its scheduled time.</summary>
+public enum MessageState
+{
+    Active,
+    Deferred,
+    Scheduled,
+}
+
 public enum ReceiveMode
 {
     PeekLock,
@@ -32,6 +40,14 @@ public sealed record ServiceBusMessageView(
 {
     /// <summary>Opaque handle for settling a peek-locked message; null for peeked messages.</summary>
     public string? LockToken { get; init; }
+
+    public MessageState State { get; init; }
+
+    /// <summary>
+    /// Still waiting for its scheduled time. The emulator leaves a message marked scheduled after it has been
+    /// enqueued, so the time decides.
+    /// </summary>
+    public bool IsScheduledAt(DateTimeOffset now) => State == MessageState.Scheduled && ScheduledEnqueueTime > now;
 }
 
 /// <summary>A message to send.</summary>

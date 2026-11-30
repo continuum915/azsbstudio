@@ -7,6 +7,7 @@ using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
+using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -140,6 +141,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private readonly Guid _previewMessageId = Guid.NewGuid();
     private readonly Guid _previewConversationId = Guid.NewGuid();
     private readonly ISendTemplateStore? _templates;
+    private readonly IScheduledLog? _scheduledLog;
+    private readonly Action<EntityPath>? _showScheduled;
     private string? _lastTemplate;
     private bool _suspend;
 
@@ -152,10 +155,14 @@ public sealed partial class RoutingViewModel : ViewModelBase
         TimeProvider? time = null,
         MessageTypeCatalog? massTransit = null,
         IDialogService? dialogs = null,
-        ISendTemplateStore? templates = null)
+        ISendTemplateStore? templates = null,
+        IScheduledLog? scheduledLog = null,
+        Action<EntityPath>? showScheduled = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         _templates = templates;
+        _scheduledLog = scheduledLog;
+        _showScheduled = showScheduled;
         Path = path;
         _graph = graph;
         _messages = messages;
@@ -226,7 +233,89 @@ public sealed partial class RoutingViewModel : ViewModelBase
     /// <summary>Where Send goes: the entity itself, or the parent topic for a subscription.</summary>
     public EntityPath SendTarget { get; }
 
-    public string SendLabel => Path.Kind == EntityKind.Subscription ? $"Send to {SendTarget.Name}" : "Send";
+    public string SendLabel => (IsScheduling ? "Schedule" : "Send") + (Path.Kind == EntityKind.Subscription ? $" to {SendTarget.Name}" : string.Empty);
+
+    // ---- Send later ----
+
+    /// <summary>"Send later": schedule the message instead of sending it now.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SendLabel))]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    public partial bool IsScheduling { get; set; }
+
+    /// <summary>When to enqueue it; see <see cref="ScheduleTime"/> for what's understood.</summary>
+    [ObservableProperty]
+    public partial string ScheduleText { get; set; } = "+10m";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasScheduleError))]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    public partial string? ScheduleError { get; set; }
+
+    public bool HasScheduleError => IsScheduling && ScheduleError is not null;
+
+    /// <summary>"Enqueued at 2026-11-30 14:05:00 (in 10 min)".</summary>
+    [ObservableProperty]
+    public partial string? SchedulePreview { get; set; }
+
+    public static IReadOnlyList<string> ScheduleQuickPicks { get; } = ["+1m", "+15m", "+1h", "+1d", "tomorrow 09:00"];
+
+    public static string ScheduleHelp => ScheduleTime.Help;
+
+    /// <summary>The last send was scheduled, so "View scheduled" is offered.</summary>
+    [ObservableProperty]
+    public partial bool LastSendScheduled { get; set; }
+
+    public bool CanShowScheduled => _showScheduled is not null;
+
+    /// <summary>Raised after a message is sent or scheduled, so counts can be read again.</summary>
+    public event EventHandler? Sent;
+
+    partial void OnIsSchedulingChanged(bool value)
+    {
+        UpdateSchedule();
+        OnPropertyChanged(nameof(HasScheduleError));
+    }
+
+    partial void OnScheduleTextChanged(string value) => UpdateSchedule();
+
+    [RelayCommand]
+    private void PickSchedule(string? text)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            ScheduleText = text;
+            IsScheduling = true;
+        }
+    }
+
+    /// <summary>Re-reads the "Send later" box. Relative times count from now, so this runs again just before sending.</summary>
+    public DateTimeOffset? UpdateSchedule()
+    {
+        if (!IsScheduling)
+        {
+            ScheduleError = null;
+            SchedulePreview = null;
+            return null;
+        }
+
+        var now = _time.GetUtcNow();
+        if (ScheduleTime.TryParse(ScheduleText, now, _time.LocalTimeZone, out var at, out var error))
+        {
+            ScheduleError = null;
+            SchedulePreview = $"Enqueued at {ScheduleTime.Format(at, _time.LocalTimeZone)} ({ScheduleTime.Relative(at, now)})"
+                + (Path.Kind == EntityKind.Subscription ? $". It waits on {SendTarget.Name} until then." : ".");
+            return at;
+        }
+
+        ScheduleError = error;
+        SchedulePreview = null;
+        return null;
+    }
+
+    /// <summary>Opens the send target's Scheduled tab.</summary>
+    [RelayCommand]
+    private void ShowScheduled() => _showScheduled?.Invoke(SendTarget);
 
     public string TestHint => Path.Kind == EntityKind.Subscription
         ? $"Tests whether a message sent to {SendTarget.Name} reaches this subscription. Nothing is sent until you press Send."
@@ -679,6 +768,15 @@ public sealed partial class RoutingViewModel : ViewModelBase
             _suspend = false;
         }
 
+        // A message still waiting for its time keeps it, so a copy can be scheduled the same way.
+        if (message.IsScheduledAt(_time.GetUtcNow()) && message.ScheduledEnqueueTime is { } at)
+        {
+            ScheduleText = ScheduleTime.ToInput(at, _time.LocalTimeZone);
+            IsScheduling = true;
+            TemplateStatus = $"Loaded scheduled message {message.SequenceNumber.ToString(CultureInfo.InvariantCulture)}. Change what you need, then schedule the copy. The original stays scheduled until you cancel it.";
+            return;
+        }
+
         TemplateStatus = $"Loaded message {message.SequenceNumber.ToString(CultureInfo.InvariantCulture)}. Change what you need, then send.";
     }
 
@@ -1094,7 +1192,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
         SendCommand.NotifyCanExecuteChanged();
     }
 
-    private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null) && (!IsMassTransitMode || MassTransitError is null);
+    private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null) && (!IsMassTransitMode || MassTransitError is null)
+        && (!IsScheduling || ScheduleError is null);
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync(CancellationToken cancellationToken)
@@ -1121,10 +1220,31 @@ public sealed partial class RoutingViewModel : ViewModelBase
             massTransitId = options.MessageId.ToString();
         }
 
+        DateTimeOffset? scheduleAt = null;
+        if (IsScheduling)
+        {
+            scheduleAt = UpdateSchedule();
+            if (scheduleAt is null)
+            {
+                SendStatus = ScheduleError;
+                SendFailed = true;
+                return;
+            }
+
+            outgoing = outgoing with { ScheduledEnqueueTime = scheduleAt };
+        }
+
         try
         {
-            SendStatus = "Sending…";
+            SendStatus = scheduleAt is null ? "Sending…" : "Scheduling…";
             SendFailed = false;
+            LastSendScheduled = false;
+            if (scheduleAt is { } when)
+            {
+                await ScheduleAsync(outgoing, when, massTransitId, cancellationToken).ConfigureAwait(true);
+                return;
+            }
+
             await _messages.SendAsync(SendTarget, [outgoing], cancellationToken).ConfigureAwait(true);
             var at = _time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
             if (massTransitId is not null)
@@ -1133,6 +1253,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
                 RefreshMessageTypes();
             }
 
+            Sent?.Invoke(this, EventArgs.Empty);
             SendStatus = massTransitId is null
                 ? $"Sent to {SendTarget} at {at}. {ResultSummary}."
                 : $"Sent {MessageUrnShort()} to {SendTarget} at {at} as MassTransit message {massTransitId}. {ResultSummary}.";
@@ -1149,6 +1270,54 @@ public sealed partial class RoutingViewModel : ViewModelBase
             SendFailed = true;
         }
 #pragma warning restore CA1031
+    }
+
+    private async Task ScheduleAsync(OutgoingMessage outgoing, DateTimeOffset when, string? massTransitId, CancellationToken cancellationToken)
+    {
+        var sequences = await _messages!.ScheduleAsync(SendTarget, [outgoing], when, cancellationToken).ConfigureAwait(true);
+        var sequence = sequences[0];
+        if (massTransitId is not null)
+        {
+            _catalog.RecordSent(SendTarget, MessageType.Trim(), Body ?? string.Empty, _time.GetUtcNow());
+            RefreshMessageTypes();
+        }
+
+        var logNote = string.Empty;
+        if (_scheduledLog is not null && _profile is not null)
+        {
+            try
+            {
+                await _scheduledLog.AddAsync(_profile.Id, SendTarget.ToString(), new ScheduledEntry
+                {
+                    SequenceNumber = sequence,
+                    EnqueueAt = when,
+                    Subject = outgoing.Subject,
+                    MessageId = massTransitId ?? outgoing.MessageId,
+                    MessageType = massTransitId is null ? null : MessageType.Trim(),
+                    BodyPreview = Preview(Body),
+                    ScheduledOn = _time.GetUtcNow(),
+                }, cancellationToken).ConfigureAwait(true);
+            }
+#pragma warning disable CA1031 // The message is scheduled either way; only the local record failed.
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logNote = $" (AZBStudio couldn't note it locally: {ex.Message})";
+            }
+#pragma warning restore CA1031
+        }
+
+        var what = massTransitId is null ? "Scheduled" : $"Scheduled {MessageUrnShort()}";
+        SendStatus = $"{what} on {SendTarget} for {ScheduleTime.Format(when, _time.LocalTimeZone)} ({ScheduleTime.Relative(when, _time.GetUtcNow())}) as sequence {sequence.ToString(CultureInfo.InvariantCulture)}."
+            + (SendTarget.Kind == EntityKind.Topic ? " Keep the sequence number to cancel it from elsewhere." : string.Empty) + logNote;
+        LastSendScheduled = true;
+        UpdateSchedule();
+        Sent?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static string Preview(string? body)
+    {
+        var text = (body ?? string.Empty).ReplaceLineEndings(" ").Trim();
+        return text.Length > 120 ? text[..120] + "…" : text;
     }
 
     private string MessageUrnShort() => MessageUrn.TryParse(MessageType, out var urn) ? urn.ShortName : MessageType;

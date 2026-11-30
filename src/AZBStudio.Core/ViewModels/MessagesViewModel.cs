@@ -58,6 +58,13 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
         }
     }
 
+    /// <summary>Still waiting for its scheduled time: peek shows it, but receiving won't get it until then.</summary>
+    public bool IsScheduled { get; } = message.IsScheduledAt(DateTimeOffset.UtcNow);
+
+    public string ScheduledTag => IsScheduled && Message.ScheduledEnqueueTime is { } at
+        ? "scheduled " + at.ToLocalTime().ToString(at.ToLocalTime().Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
+        : string.Empty;
+
     /// <summary>Peek-locked by this app (received, not yet settled).</summary>
     public bool IsLocked => Message.LockToken is not null;
 

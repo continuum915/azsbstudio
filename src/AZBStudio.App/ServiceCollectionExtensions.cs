@@ -1,6 +1,7 @@
 using AZBStudio.App.Views;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Profiles;
+using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
@@ -27,6 +28,7 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton<IEmulatorControl, DockerEmulatorControl>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<ISendTemplateStore>(_ => new JsonSendTemplateStore(AppPaths.TemplatesFile));
+        services.AddSingleton<IScheduledLog>(_ => new JsonScheduledLog(AppPaths.ScheduledFile));
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

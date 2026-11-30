@@ -30,6 +30,18 @@ public interface IMessageService : IAsyncDisposable
     Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Schedules messages on a queue or topic for <paramref name="enqueueAt"/>. Returns their sequence numbers, which
+    /// are what cancelling needs (a topic's are the topic's own, not a subscription's).
+    /// </summary>
+    Task<IReadOnlyList<long>> ScheduleAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, DateTimeOffset enqueueAt, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancels scheduled messages on a queue or topic (a subscription's path means its topic). Returns how many were
+    /// cancelled; ones already enqueued or cancelled are skipped where the broker says so.
+    /// </summary>
+    Task<int> CancelScheduledAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Clones dead-lettered messages back to their source entity (a subscription's go to its topic), applying
     /// <paramref name="edit"/> to each copy, then completes the originals. Returns how many were moved;
     /// <paramref name="progress"/> reports the running count.

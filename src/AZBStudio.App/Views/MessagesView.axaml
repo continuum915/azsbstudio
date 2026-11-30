@@ -76,6 +76,7 @@
                     <Border Classes="tag mt" IsVisible="{Binding IsMassTransit}" ToolTip.Tip="MassTransit message"><TextBlock Text="MT" /></Border>
                     <Border Classes="tag err" IsVisible="{Binding HasDeadLetterReason}"><TextBlock Text="{Binding DeadLetterReason}" /></Border>
                     <Border Classes="tag warn" IsVisible="{Binding IsLocked}"><TextBlock Text="locked" /></Border>
+                    <Border Classes="tag no" IsVisible="{Binding IsScheduled}" ToolTip.Tip="Waiting for its scheduled time; it's on the Scheduled tab too"><TextBlock Text="{Binding ScheduledTag}" /></Border>
                   </StackPanel>
                   <TextBlock Classes="muted small" Text="{Binding BodyPreview}" TextTrimming="CharacterEllipsis" />
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsLocked}" Margin="0,4,0,0">

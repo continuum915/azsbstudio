@@ -12,7 +12,10 @@ namespace AZBStudio.Core.ViewModels;
 /// <summary>One sample of an entity's counts.</summary>
 public sealed record CountSample(DateTimeOffset At, long Active, long DeadLetter, long Scheduled);
 
-/// <summary>A queue or subscription on the dashboard: latest counts, change since the last refresh, and a short history.</summary>
+/// <summary>
+/// A queue, subscription or topic on the dashboard: latest counts, change since the last refresh, and a short history.
+/// A topic only has a scheduled count (messages scheduled on it wait there).
+/// </summary>
 public sealed partial class DashboardRowViewModel(EntityPath path, string kindLetter) : ObservableObject
 {
     private readonly List<CountSample> _history = [];
@@ -25,12 +28,19 @@ public sealed partial class DashboardRowViewModel(EntityPath path, string kindLe
 
     public bool IsSubscription => Path.Kind == EntityKind.Subscription;
 
+    public bool IsTopic => Path.Kind == EntityKind.Topic;
+
+    /// <summary>Queues and topics hold scheduled messages; a subscription only sees them once they're enqueued.</summary>
+    public bool CanHaveScheduled => !IsSubscription;
+
+    public bool HasScheduled => CanHaveScheduled && Counts is { Scheduled: > 0 };
+
     public string Name => Path.Kind == EntityKind.Subscription ? $"{Path.Topic} / {Path.Name}" : Path.Name;
 
     public IReadOnlyList<CountSample> History => _history;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveText), nameof(DeadLetterText), nameof(ScheduledText), nameof(TransferText), nameof(IsEmpty), nameof(HasDeadLetters))]
+    [NotifyPropertyChangedFor(nameof(ActiveText), nameof(DeadLetterText), nameof(ScheduledText), nameof(TransferText), nameof(IsEmpty), nameof(HasDeadLetters), nameof(HasScheduled))]
     public partial EntityRuntimeCounts? Counts { get; private set; }
 
     [ObservableProperty]
@@ -73,13 +83,13 @@ public sealed partial class DashboardRowViewModel(EntityPath path, string kindLe
 
     public bool HasDeadLetters => Counts is { DeadLetter: > 0 };
 
-    public string ActiveText => Counts is { } c ? c.Active.ToString("N0", CultureInfo.CurrentCulture) : "–";
+    public string ActiveText => Counts is { } c && !IsTopic ? c.Active.ToString("N0", CultureInfo.CurrentCulture) : "–";
 
-    public string DeadLetterText => Counts is { } c ? c.DeadLetter.ToString("N0", CultureInfo.CurrentCulture) : "–";
+    public string DeadLetterText => Counts is { } c && !IsTopic ? c.DeadLetter.ToString("N0", CultureInfo.CurrentCulture) : "–";
 
-    public string ScheduledText => Counts is { } c ? c.Scheduled.ToString("N0", CultureInfo.CurrentCulture) : "–";
+    public string ScheduledText => Counts is { } c && CanHaveScheduled ? c.Scheduled.ToString("N0", CultureInfo.CurrentCulture) : "–";
 
-    public string TransferText => Counts is { } c ? c.TransferDeadLetter.ToString("N0", CultureInfo.CurrentCulture) : "–";
+    public string TransferText => Counts is { } c && !IsTopic ? c.TransferDeadLetter.ToString("N0", CultureInfo.CurrentCulture) : "–";
 
     public bool HasActiveDelta => ActiveDelta != 0;
 
@@ -172,13 +182,14 @@ public enum DashboardSort
     DeadLetter,
     Active,
     Change,
+    Scheduled,
     Name,
 }
 
 public sealed record SortChoice(DashboardSort Sort, string Label);
 
 /// <summary>
-/// Live counts for every queue and subscription: active, dead-letter, scheduled and transfer dead-letter, refreshed
+/// Live counts for every queue, subscription and topic: active, dead-letter, scheduled and transfer dead-letter, refreshed
 /// on a timer, with the change since the last refresh, a short history and spikes highlighted. A dead-letter count
 /// that rises at all is a spike; so is an active count that jumps by <see cref="SpikeMinimum"/> or more and by
 /// <see cref="SpikeRatio"/> of what it was.
@@ -199,6 +210,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
 
     private readonly Func<EntityPath, CancellationToken, Task<EntityRuntimeCounts>> _fetch;
     private readonly Action<EntityPath>? _navigate;
+    private readonly Action<EntityPath>? _openScheduled;
     private readonly Func<bool> _isActive;
     private readonly ConnectionProfile? _profile;
     private readonly TimeProvider _time;
@@ -212,15 +224,18 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         Action<EntityPath>? navigate = null,
         ConnectionProfile? profile = null,
         Func<bool>? isActive = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Action<EntityPath>? openScheduled = null)
     {
         ArgumentNullException.ThrowIfNull(entities);
         _fetch = fetch;
         _navigate = navigate;
+        _openScheduled = openScheduled;
         _profile = profile;
         _isActive = isActive ?? (() => true);
         _time = time ?? TimeProvider.System;
-        _all = [.. entities.Where(r => r.HasCounts && !r.IsRemoved).Select(r => new DashboardRowViewModel(r.Path, r.KindLetter))];
+        // Topics are listed for their scheduled count, which the emulator never reports.
+        _all = [.. entities.Where(r => (r.HasCounts || (r.IsTopic && profile is not EmulatorProfile)) && !r.IsRemoved).Select(r => new DashboardRowViewModel(r.Path, r.KindLetter))];
         // The emulator counts by peeking, which is slow, so it refreshes less often by default.
         SelectedInterval = Intervals.First(i => i.Seconds == (profile is EmulatorProfile ? 15 : 10));
         SelectedSort = Sorts[0];
@@ -241,13 +256,14 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         new(DashboardSort.DeadLetter, "Most dead letters"),
         new(DashboardSort.Active, "Most active"),
         new(DashboardSort.Change, "Biggest change"),
+        new(DashboardSort.Scheduled, "Most scheduled"),
         new(DashboardSort.Name, "Name"),
     ];
 
     public string Title => _profile is null ? "Live counts" : $"Live counts · {_profile.Name}";
 
     public string? EmulatorNote => _profile is EmulatorProfile
-        ? "The emulator doesn't report counts, so they're found by peeking (up to 5,000 per entity). Forwarding entities always show 0."
+        ? "The emulator doesn't report counts, so they're found by peeking (up to 5,000 per entity). Forwarding entities always show 0, and topics aren't listed because their scheduled messages can't be counted."
         : null;
 
     /// <summary>The rows shown: filtered and sorted.</summary>
@@ -292,7 +308,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
 
     public long TotalDeadLetter => _all.Sum(r => r.Counts?.DeadLetter ?? 0);
 
-    public long TotalScheduled => _all.Sum(r => r.Counts?.Scheduled ?? 0);
+    public long TotalScheduled => _all.Where(r => r.CanHaveScheduled).Sum(r => r.Counts?.Scheduled ?? 0);
 
     public int EntitiesWithDeadLetters => _all.Count(r => r.HasDeadLetters);
 
@@ -363,6 +379,16 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         if (row is not null)
         {
             _navigate?.Invoke(row.Path);
+        }
+    }
+
+    /// <summary>Opens a queue or topic on its Scheduled tab.</summary>
+    [RelayCommand]
+    private void OpenScheduled(DashboardRowViewModel? row)
+    {
+        if (row is { CanHaveScheduled: true })
+        {
+            (_openScheduled ?? _navigate)?.Invoke(row.Path);
         }
     }
 
@@ -461,6 +487,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         {
             DashboardSort.Active => ordered.ThenByDescending(r => r.Counts?.Active ?? -1),
             DashboardSort.Change => ordered.ThenByDescending(r => Math.Abs(r.DeadLetterDelta) + Math.Abs(r.ActiveDelta)),
+            DashboardSort.Scheduled => ordered.ThenByDescending(r => r.CanHaveScheduled ? r.Counts?.Scheduled ?? -1 : -1),
             DashboardSort.Name => ordered,
             _ => ordered.ThenByDescending(r => r.Counts?.DeadLetter ?? -1).ThenByDescending(r => r.Counts?.Active ?? -1),
         };

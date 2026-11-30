@@ -111,7 +111,7 @@ public sealed class MainWindowViewModelTests : IDisposable
 
         Assert.NotNull(vm.Detail);
         Assert.True(vm.Detail!.IsRoutingTab);
-        Assert.Equal(["Routing & send", "Messages", "Dead-letter", "Settings"], vm.Detail.Tabs.Select(t => t.Label));
+        Assert.Equal(["Routing & send", "Messages", "Dead-letter", "Scheduled", "Settings"], vm.Detail.Tabs.Select(t => t.Label));
     }
 
     [Fact]
