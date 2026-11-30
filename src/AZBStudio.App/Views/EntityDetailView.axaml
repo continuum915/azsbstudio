@@ -99,6 +99,11 @@
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
         </Border>
 
+        <!-- Scheduled -->
+        <Panel IsVisible="{Binding IsScheduledTab}">
+          <Panel IsVisible="{Binding HasScheduled}"><views:ScheduledView DataContext="{Binding Scheduled}" /></Panel>
+        </Panel>
+
         <!-- Rules -->
         <StackPanel Spacing="10" IsVisible="{Binding IsRulesTab}">
           <TextBlock Classes="muted" Text="This subscription has no rules, so it receives no messages."

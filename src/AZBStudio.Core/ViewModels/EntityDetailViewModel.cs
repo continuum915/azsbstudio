@@ -4,6 +4,7 @@ using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
+using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -15,6 +16,7 @@ public enum EntityTab
     Routing,
     Messages,
     DeadLetter,
+    Scheduled,
     Rules,
     Settings,
 }
@@ -27,8 +29,8 @@ public sealed record Crumb(string Label, EntityPath? Path);
 
 /// <summary>
 /// The main pane for one entity: breadcrumb, title, live stats, and tabs. Every entity opens on
-/// "Routing &amp; send"; topics add Settings, subscriptions add Messages, Dead-letter and Rules,
-/// queues add Messages and Dead-letter.
+/// "Routing &amp; send"; topics add Scheduled and Settings, subscriptions add Messages, Dead-letter and Rules,
+/// queues add Messages, Dead-letter and Scheduled.
 /// </summary>
 public sealed partial class EntityDetailViewModel : ViewModelBase
 {
@@ -43,11 +45,23 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         IMessageService? messages = null,
         IDialogService? dialogs = null,
         MessageTypeCatalog? massTransit = null,
-        Action<EntityPath, string, string>? useAsTemplate = null)
+        Action<EntityPath, string, string>? useAsTemplate = null,
+        IScheduledLog? scheduledLog = null)
     {
         ArgumentNullException.ThrowIfNull(row);
         Row = row;
         Routing = routing;
+        if (routing is not null)
+        {
+            routing.Sent += (_, _) => _ = RefreshStatsCommand.ExecuteAsync(null);
+        }
+        if (row.Kind is EntityKind.Queue or EntityKind.Topic && !row.IsRemoved)
+        {
+            Func<EntityPath, bool>? duplicates = routing is null ? null : p => HasDuplicateDetection(routing.Graph, p);
+            Scheduled = new ScheduledMessagesViewModel(row.Path, messages, profile, dialogs, scheduledLog, () => RefreshStatsAsync(CancellationToken.None), () => Row.Counts,
+                routing is null ? null : ShowInSend, duplicates);
+        }
+
         if (row.HasCounts && !row.IsRemoved)
         {
             var receivable = row.Settings as ReceivableSettings;
@@ -89,6 +103,27 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
 
     public bool HasMessages => Messages is not null;
 
+    /// <summary>The Scheduled tab (queues and topics that still exist).</summary>
+    public ScheduledMessagesViewModel? Scheduled { get; }
+
+    public bool HasScheduled => Scheduled is not null;
+
+    /// <summary>Switches to the Scheduled tab and reads it again.</summary>
+    public void ShowScheduled()
+    {
+        if (Tabs.FirstOrDefault(t => t.Tab == EntityTab.Scheduled) is not { } tab)
+        {
+            return;
+        }
+
+        var wasOpen = SelectedTab == tab;
+        SelectedTab = tab;
+        if ((wasOpen || Scheduled!.IsLoaded) && Scheduled!.RefreshCommand.CanExecute(null))
+        {
+            _ = Scheduled.RefreshCommand.ExecuteAsync(null);
+        }
+    }
+
     partial void OnSelectedTabChanged(TabItem value)
     {
         // Peek lazily the first time a message tab opens.
@@ -102,6 +137,17 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         {
             _ = list.PeekCommand.ExecuteAsync(null);
         }
+
+        if (value.Tab == EntityTab.Scheduled && Scheduled is { IsLoaded: false } scheduled && scheduled.RefreshCommand.CanExecute(null))
+        {
+            _ = scheduled.RefreshCommand.ExecuteAsync(null);
+        }
+
+        // Something may have been scheduled from the send panel since the counts were read.
+        if (value.Tab == EntityTab.Scheduled)
+        {
+            _ = RefreshStatsCommand.ExecuteAsync(null);
+        }
     }
 
     public EntityPath Path => Row.Path;
@@ -113,7 +159,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public IReadOnlyList<TabItem> Tabs { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
+    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsScheduledTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
     public partial TabItem SelectedTab { get; set; }
 
     public bool IsRoutingTab => SelectedTab.Tab == EntityTab.Routing;
@@ -123,6 +169,8 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public bool IsDeadLetterTab => SelectedTab.Tab == EntityTab.DeadLetter;
 
     public bool IsMessagesOrDeadLetterTab => IsMessagesTab || IsDeadLetterTab;
+
+    public bool IsScheduledTab => SelectedTab.Tab == EntityTab.Scheduled;
 
     public bool IsRulesTab => SelectedTab.Tab == EntityTab.Rules;
 
@@ -177,7 +225,8 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     [RelayCommand]
     private async Task RefreshStatsAsync(CancellationToken cancellationToken)
     {
-        if (_entities is null || !Row.HasCounts || Row.IsRemoved)
+        // A topic has no header stats, but its scheduled count goes on the Scheduled tab.
+        if (_entities is null || !(Row.HasCounts || Row.IsTopic) || Row.IsRemoved)
         {
             return;
         }
@@ -185,6 +234,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         try
         {
             Row.Counts = await _entities.GetRuntimeCountsAsync(Path, cancellationToken).ConfigureAwait(true);
+            Scheduled?.CountsChanged();
             StatsError = null;
         }
 #pragma warning disable CA1031
@@ -202,6 +252,12 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         {
             tabs.Add(new(EntityTab.Messages, "Messages"));
             tabs.Add(new(EntityTab.DeadLetter, "Dead-letter"));
+        }
+
+        // A topic holds the messages scheduled on it; its subscriptions only see them once they're enqueued.
+        if (kind is EntityKind.Queue or EntityKind.Topic)
+        {
+            tabs.Add(new(EntityTab.Scheduled, "Scheduled"));
         }
 
         if (kind == EntityKind.Subscription)

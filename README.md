@@ -23,7 +23,11 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 - Replay: resend a peeked message as it is, or "Edit and send" it from Routing & send.
 - Saved send templates per entity and profile: save the send panel under a name and load it again later.
 - Live counts: a dashboard of active, dead-letter, scheduled and transfer dead-letter counts for every queue and
-  subscription, refreshed on a timer, with change since the last refresh, a sparkline and spikes highlighted.
+  subscription (and scheduled counts for topics on Azure), refreshed on a timer, with change since the last refresh, a
+  sparkline and spikes highlighted. A scheduled count opens that entity's scheduled messages.
+- Scheduled messages: "Send later" in the send panel (`+10m`, `14:30`, `tomorrow 09:00` or a date), and a Scheduled
+  tab on queues and topics to list, cancel (checked, all, or by sequence number), reschedule, or edit and send a copy.
+  Service Bus can't list a topic's scheduled messages, so a topic shows the ones scheduled from AZBStudio.
 - MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised

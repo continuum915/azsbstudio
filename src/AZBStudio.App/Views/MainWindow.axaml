@@ -113,7 +113,7 @@
 
         <Button Grid.Column="4" Classes="btn" Classes.primary="{Binding IsDashboardOpen}" HorizontalAlignment="Left"
                 Content="Live counts" Command="{Binding OpenDashboardCommand}"
-                ToolTip.Tip="Active, dead-letter and scheduled counts for every queue and subscription, refreshed on a timer" />
+                ToolTip.Tip="Active, dead-letter and scheduled counts for every queue, subscription and topic, refreshed on a timer" />
 
         <TextBlock Grid.Column="5" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
         <Button Grid.Column="6" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">

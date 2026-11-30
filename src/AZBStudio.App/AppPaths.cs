@@ -12,6 +12,9 @@ internal static class AppPaths
     /// <summary>Saved send templates for every profile.</summary>
     public static string TemplatesFile => Path.Combine(DataDirectory, "templates.json");
 
+    /// <summary>Messages scheduled from AZBStudio, so a topic's can be listed and cancelled later.</summary>
+    public static string ScheduledFile => Path.Combine(DataDirectory, "scheduled.json");
+
     /// <summary>One SQLite entity cache per profile.</summary>
     public static string EntityCacheFile(Guid profileId) => Path.Combine(DataDirectory, "cache", $"{profileId:N}.db");
 }

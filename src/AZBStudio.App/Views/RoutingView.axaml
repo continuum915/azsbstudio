@@ -280,12 +280,45 @@
           </StackPanel>
         </Border>
 
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+        <!-- Send later -->
+        <StackPanel Spacing="6">
+          <CheckBox IsChecked="{Binding IsScheduling}" Content="Send later"
+                    ToolTip.Tip="Schedule the message: Service Bus holds it and enqueues it at the time you choose" />
+          <StackPanel Spacing="6" IsVisible="{Binding IsScheduling}" Margin="26,0,0,0">
+            <TextBox Text="{Binding ScheduleText}" PlaceholderText="+10m, 14:30, 2026-12-01 09:00" FontFamily="{DynamicResource MonoFont}"
+                     ToolTip.Tip="{x:Static vm:RoutingViewModel.ScheduleHelp}" MaxWidth="320" HorizontalAlignment="Left" MinWidth="220" />
+            <ItemsControl ItemsSource="{x:Static vm:RoutingViewModel.ScheduleQuickPicks}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="4" LineSpacing="4" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Button Classes="btn ghost sm" Content="{Binding}"
+                          Command="{Binding $parent[UserControl].((vm:RoutingViewModel)DataContext).PickScheduleCommand}" CommandParameter="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding SchedulePreview}"
+                       IsVisible="{Binding SchedulePreview, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding ScheduleError}" IsVisible="{Binding HasScheduleError}" />
+          </StackPanel>
+        </StackPanel>
+
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
           <Button Classes="btn primary" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                   ToolTip.Tip="{Binding SendDisabledReason}" />
           <TextBlock Grid.Column="1" Classes="small" TextWrapping="Wrap" VerticalAlignment="Center"
                      Text="{Binding SendStatus}" IsVisible="{Binding HasSendStatus}"
                      Classes.bad="{Binding SendFailed}" />
+          <Button Grid.Column="2" Classes="btn sm" Content="View scheduled" Command="{Binding ShowScheduledCommand}" VerticalAlignment="Center"
+                  ToolTip.Tip="Open the Scheduled tab, to check or cancel it">
+            <Button.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="LastSendScheduled" />
+                <Binding Path="CanShowScheduled" />
+              </MultiBinding>
+            </Button.IsVisible>
+          </Button>
         </Grid>
         <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding SendDisabledReason}"
                    IsVisible="{Binding SendDisabledReason, Converter={x:Static ObjectConverters.IsNotNull}}" />

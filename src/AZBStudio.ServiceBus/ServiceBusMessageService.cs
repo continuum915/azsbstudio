@@ -135,6 +135,61 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         }
     }
 
+    public async Task<IReadOnlyList<long>> ScheduleAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, DateTimeOffset enqueueAt, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        var sender = client.CreateSender(SendTarget(path));
+        await using (sender.ConfigureAwait(false))
+        {
+            // One at a time, so a large message never has to share a request with others.
+            var sequences = new List<long>(messages.Count);
+            foreach (var message in messages)
+            {
+                sequences.Add(await sender.ScheduleMessageAsync(ToSdkMessage(message), enqueueAt, cancellationToken).ConfigureAwait(false));
+            }
+
+            return sequences;
+        }
+    }
+
+    public async Task<int> CancelScheduledAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sequenceNumbers);
+        if (sequenceNumbers.Count == 0)
+        {
+            return 0;
+        }
+
+        var target = path.Kind == EntityKind.Subscription ? path.Topic! : SendTarget(path);
+        var sender = client.CreateSender(target);
+        await using (sender.ConfigureAwait(false))
+        {
+            try
+            {
+                await sender.CancelScheduledMessagesAsync(sequenceNumbers, cancellationToken).ConfigureAwait(false);
+                return sequenceNumbers.Count;
+            }
+            catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessageNotFound)
+            {
+                // Some were already enqueued or cancelled: cancel the rest one by one and count those.
+                var cancelled = 0;
+                foreach (var sequence in sequenceNumbers)
+                {
+                    try
+                    {
+                        await sender.CancelScheduledMessageAsync(sequence, cancellationToken).ConfigureAwait(false);
+                        cancelled++;
+                    }
+                    catch (ServiceBusException one) when (one.Reason == ServiceBusFailureReason.MessageNotFound)
+                    {
+                    }
+                }
+
+                return cancelled;
+            }
+        }
+    }
+
     /// <summary>
     /// Finds the given dead-lettered messages, sends a clean copy of each (with <paramref name="edit"/> applied) to the
     /// entity they came from, then completes the dead-lettered original. A subscription's copy goes to its topic, so
@@ -454,5 +509,13 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         m.DeadLetterReason,
         m.DeadLetterErrorDescription,
         m.ApplicationProperties.ToDictionary(p => p.Key, p => (object?)p.Value),
-        m.Body.ToMemory());
+        m.Body.ToMemory())
+    {
+        State = m.State switch
+        {
+            ServiceBusMessageState.Scheduled => MessageState.Scheduled,
+            ServiceBusMessageState.Deferred => MessageState.Deferred,
+            _ => MessageState.Active,
+        },
+    };
 }
