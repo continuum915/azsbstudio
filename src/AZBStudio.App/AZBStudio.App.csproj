@@ -5,6 +5,7 @@
     <AssemblyName>AZBStudio</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationIcon>Assets\azbstudio.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" />
@@ -12,6 +13,9 @@
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\azbstudio.ico" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\AZBStudio.Core\AZBStudio.Core.csproj" />

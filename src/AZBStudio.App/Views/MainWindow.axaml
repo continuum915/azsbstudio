@@ -7,6 +7,7 @@
         xmlns:views="using:AZBStudio.App.Views"
         mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
         x:Class="AZBStudio.App.Views.MainWindow"
+        Icon="/Assets/azbstudio.ico"
         x:DataType="vm:MainWindowViewModel"
         x:Name="Root"
         Title="{Binding WindowTitle}"
@@ -34,10 +35,7 @@
             BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,8">
       <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,6,0" VerticalAlignment="Center">
-          <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource Accent}">
-            <TextBlock Text="AZ" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentText}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+          <Image Source="{StaticResource AppIconImage}" Width="22" Height="22" />
           <TextBlock Text="AZBStudio" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
         </StackPanel>
 

@@ -7,6 +7,7 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="avares://AZBStudio/Styles/Theme.axaml" />
         <ResourceInclude Source="avares://AZBStudio/Views/EntityLinkTemplate.axaml" />
+        <ResourceInclude Source="avares://AZBStudio/Assets/AppIcon.axaml" />
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>
   </Application.Resources>
