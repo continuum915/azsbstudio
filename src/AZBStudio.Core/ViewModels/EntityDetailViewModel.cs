@@ -159,7 +159,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public IReadOnlyList<TabItem> Tabs { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsScheduledTab), nameof(IsRulesTab), nameof(IsSettingsTab))]
+    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsScheduledTab), nameof(IsRulesTab), nameof(IsSettingsTab), nameof(IsListTab), nameof(IsScrollingTab))]
     public partial TabItem SelectedTab { get; set; }
 
     public bool IsRoutingTab => SelectedTab.Tab == EntityTab.Routing;
@@ -171,6 +171,12 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public bool IsMessagesOrDeadLetterTab => IsMessagesTab || IsDeadLetterTab;
 
     public bool IsScheduledTab => SelectedTab.Tab == EntityTab.Scheduled;
+
+    /// <summary>Messages, Dead-letter and Scheduled fill the window and scroll their own lists.</summary>
+    public bool IsListTab => IsMessagesOrDeadLetterTab || IsScheduledTab;
+
+    /// <summary>The other tabs scroll as one page.</summary>
+    public bool IsScrollingTab => !IsListTab;
 
     public bool IsRulesTab => SelectedTab.Tab == EntityTab.Rules;
 

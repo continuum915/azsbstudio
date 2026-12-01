@@ -3,7 +3,8 @@
              xmlns:vm="using:AZBStudio.Core.ViewModels"
              x:Class="AZBStudio.App.Views.ScheduledView"
              x:DataType="vm:ScheduledMessagesViewModel">
-  <StackPanel Spacing="10">
+  <DockPanel>
+  <StackPanel DockPanel.Dock="Top" Spacing="10">
     <Border Classes="card" Padding="14,12" IsVisible="{Binding IsTopic}">
       <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding TopicNote}" />
     </Border>
@@ -26,10 +27,12 @@
     <Border Classes="card" Padding="14,12" IsVisible="{Binding IsEmpty}">
       <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding EmptyText}" />
     </Border>
+  </StackPanel>
 
-    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}">
+    <!-- List and detail fill the rest of the window; the list scrolls on its own. -->
+    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}" Margin="0,10,0,0" MinHeight="240">
       <!-- List -->
-      <Border Classes="card" Padding="0" VerticalAlignment="Top">
+      <Border Classes="card" Padding="0">
         <DockPanel>
           <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,6">
             <StackPanel Orientation="Horizontal" Spacing="10">
@@ -39,7 +42,7 @@
               </TextBlock>
             </StackPanel>
           </Border>
-          <ListBox Classes="msgs" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" MaxHeight="560" Background="Transparent">
+          <ListBox Classes="msgs" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Background="Transparent">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ScheduledRowViewModel">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="0,4">
@@ -64,8 +67,9 @@
       </Border>
 
       <!-- Detail -->
-      <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding HasSelection}">
-        <StackPanel Spacing="8">
+      <Border Grid.Column="2" Classes="card" Padding="0" IsVisible="{Binding HasSelection}">
+        <ScrollViewer>
+        <StackPanel Spacing="8" Margin="14,12">
           <WrapPanel ItemSpacing="6" LineSpacing="6" IsVisible="{Binding HasSelectedMessage}">
             <Button Classes="btn sm" Content="Reschedule…" Command="{Binding RescheduleCommand}"
                     ToolTip.Tip="Schedule a copy for another time, then cancel this one" />
@@ -88,7 +92,8 @@
             <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
           </Border>
         </StackPanel>
+        </ScrollViewer>
       </Border>
     </Grid>
-  </StackPanel>
+  </DockPanel>
 </UserControl>
