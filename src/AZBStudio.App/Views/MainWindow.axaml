@@ -165,7 +165,12 @@
       </StackPanel>
     </Border>
 
-    <Grid ColumnDefinitions="330,*">
+    <Grid x:Name="MainGrid">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="330" MinWidth="220" MaxWidth="900" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" MinWidth="400" />
+      </Grid.ColumnDefinitions>
       <!-- Sidebar -->
       <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
         <DockPanel>
@@ -203,7 +208,8 @@
               </StackPanel>
             </Grid>
           </Border>
-          <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}">
+          <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:EntityRowViewModel">
                 <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}">
@@ -217,7 +223,7 @@
                             Classes.k-sub="{Binding IsSubscription}" Classes.k-rule="{Binding IsRule}" VerticalAlignment="Center" Margin="0,0,6,0">
                       <TextBlock Text="{Binding KindLetter}" />
                     </Border>
-                    <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" ToolTip.Tip="{Binding DisplayName}" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0,0,0">
                       <Border Classes="tag rule" IsVisible="{Binding HasFilterTag}"><TextBlock Text="{Binding FilterTag}" /></Border>
                       <Border Classes="tag fwd" IsVisible="{Binding HasForward}" MaxWidth="120" ToolTip.Tip="{Binding ForwardTag}">
@@ -245,8 +251,12 @@
         </DockPanel>
       </Border>
 
+      <!-- Drag the sidebar's right edge to resize it. The width is remembered between runs. -->
+      <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" Classes="sidebar"
+                    ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ToolTip.Tip="Drag to resize the sidebar" />
+
       <!-- Main pane -->
-      <Panel Grid.Column="1">
+      <Panel Grid.Column="2">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding ShowEmptyState}">
           <TextBlock Text="Pick an entity" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
           <TextBlock Text="Choose a topic or queue in the sidebar, or press Ctrl+K to search names, rules and forward targets." Classes="muted" HorizontalAlignment="Center" />
