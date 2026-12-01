@@ -27,6 +27,16 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
+  <!-- Scrollbars: keep them full width and clickable at all times.
+       Fluent collapses them to a thin line until hovered (with a short show delay),
+       which makes them hard to grab. -->
+  <Style Selector="ScrollViewer">
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+  <Style Selector="ScrollBar">
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+
   <!-- Buttons -->
   <Style Selector="Button.btn">
     <Setter Property="MinHeight" Value="32" />
