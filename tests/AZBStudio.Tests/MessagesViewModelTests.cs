@@ -70,7 +70,8 @@ public sealed class MessagesViewModelTests : IAsyncDisposable
     {
         _service.Queue(Orders).AddRange(Enumerable.Range(1, 300).Select(i => FakeMessageService.Message(i)));
         var vm = new MessagesViewModel(Orders, SubQueue.None, _service, _profile, _dialogs,
-            counts: () => new EntityRuntimeCounts(300, 0, 0, 0, DateTimeOffset.UnixEpoch)) { BatchSize = 250 };
+            counts: () => new EntityRuntimeCounts(300, 0, 0, 0, DateTimeOffset.UnixEpoch))
+        { BatchSize = 250 };
 
         await vm.PeekCommand.ExecuteAsync(null);
         Assert.Equal(250, vm.Messages.Count);

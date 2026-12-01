@@ -1,6 +1,6 @@
-using AZBStudio.Core.ViewModels;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using AZBStudio.Core.ViewModels;
 
 namespace AZBStudio.App.Views;
 
