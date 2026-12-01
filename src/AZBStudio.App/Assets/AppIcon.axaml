@@ -1,0 +1,16 @@
+<!-- AZBStudio app icon (bus line, 16px cut) as a vector, used by the top bar badge. -->
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DrawingImage x:Key="AppIconImage">
+    <DrawingGroup>
+      <GeometryDrawing Brush="#FFFFFF" Geometry="M4,0.5 H12 A3.5,3.5 0 0 1 15.5,4 V12 A3.5,3.5 0 0 1 12,15.5 H4 A3.5,3.5 0 0 1 0.5,12 V4 A3.5,3.5 0 0 1 4,0.5 Z">
+        <GeometryDrawing.Pen><Pen Brush="#C9D0DC" Thickness="1"/></GeometryDrawing.Pen>
+      </GeometryDrawing>
+      <GeometryDrawing Geometry="M11.5,4 H6.5 A2,2 0 0 0 6.5,8 H9.5 A2,2 0 0 1 9.5,12 H4.5">
+        <GeometryDrawing.Pen><Pen Brush="#2F5BEA" Thickness="1.8" LineCap="Round" LineJoin="Round"/></GeometryDrawing.Pen>
+      </GeometryDrawing>
+      <GeometryDrawing Brush="#F59E0B"><GeometryDrawing.Geometry><EllipseGeometry Center="11.6,4" RadiusX="1.7" RadiusY="1.7"/></GeometryDrawing.Geometry></GeometryDrawing>
+      <GeometryDrawing Brush="#16A34A"><GeometryDrawing.Geometry><EllipseGeometry Center="4.4,12" RadiusX="1.7" RadiusY="1.7"/></GeometryDrawing.Geometry></GeometryDrawing>
+    </DrawingGroup>
+  </DrawingImage>
+</ResourceDictionary>
