@@ -159,7 +159,7 @@
           <TextBlock Text="{Binding StatusProfileText}" Classes="small" />
         </StackPanel>
         <TextBlock Text="{Binding StatusEntityText}" Classes="muted small" />
-        <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" />
+        <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" ToolTip.Tip="{Binding StatusSyncDetail}" />
         <TextBlock Text="{Binding StatusRefreshText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusMessage}" Classes="small" Foreground="{DynamicResource Warn}" />
       </StackPanel>

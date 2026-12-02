@@ -1,84 +1,257 @@
+using System.Diagnostics;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Services;
 
 namespace AZBStudio.Core.Cache;
 
 /// <summary>Result of a background sync: the cache contents afterwards and what changed.</summary>
-public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, IReadOnlyList<string> FailedTopics);
+public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, IReadOnlyList<string> FailedTopics, SyncStats Stats);
+
+/// <summary>How long a sync took and what it found.</summary>
+/// <param name="ListElapsed">Time until every queue and topic was listed.</param>
+/// <param name="Requests">Subscription listings plus rule fetches (queue and topic pages are not counted).</param>
+public sealed record SyncStats(int Queues, int Topics, int Subscriptions, int Requests, TimeSpan ListElapsed, TimeSpan Elapsed)
+{
+    public string Describe() =>
+        $"{Queues:N0} queues, {Topics:N0} topics, {Subscriptions:N0} subscriptions in {Elapsed.TotalSeconds:0.0} s "
+        + $"(queues and topics {ListElapsed.TotalSeconds:0.0} s, then {Requests:N0} subscription and rule requests)";
+}
 
 /// <summary>
-/// Pages through the namespace and reconciles the per-profile cache. Queues and topics come first;
-/// then subscriptions (with their rules) for every topic, a few topics at a time, because routing,
-/// search and the routing map all read subscription settings from the cache.
+/// Pages through the namespace and reconciles the per-profile cache. Queues and topics are listed
+/// side by side; each topic's subscriptions start loading as soon as the topic is listed, and every
+/// subscription's rules are fetched in parallel, all under one limit on requests in flight. Routing,
+/// search and the routing map read subscription settings (with rules) from the cache.
 /// </summary>
 public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
 {
     public static readonly TimeSpan RemovedRetention = TimeSpan.FromDays(7);
 
-    private const int TopicConcurrency = 4;
+    /// <summary>Subscription listings and rule fetches in flight at once, across all topics.</summary>
+    public const int RequestConcurrency = 16;
 
-    public async Task<SyncOutcome> SyncAsync(Guid profileId, IEntityManager entities, CancellationToken cancellationToken = default)
+    /// <summary>Partial results are reported at most this often.</summary>
+    public static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(400);
+
+    /// <param name="progress">
+    /// Receives the cached entities overlaid with everything listed so far (nothing is removed until the
+    /// sync finishes), so the tree can fill in while subscriptions are still loading.
+    /// </param>
+    public async Task<SyncOutcome> SyncAsync(
+        Guid profileId,
+        IEntityManager entities,
+        IProgress<IReadOnlyList<CachedEntity>>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entities);
+        var clock = Stopwatch.StartNew();
 
-        var found = new List<EntityDescriptor>();
-        await foreach (var entity in entities.ListQueuesAndTopicsAsync(cancellationToken).ConfigureAwait(false))
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = stop.Token;
+        using var run = new Run(entities, progress, clock, time, token);
+        if (progress is not null)
         {
-            found.Add(entity);
+            run.Cached = await cache.LoadAsync(profileId, cancellationToken).ConfigureAwait(false);
         }
 
-        var topics = found.Where(e => e.Path.Kind == EntityKind.Topic).Select(e => e.Path.Name).ToList();
-        var syncedTopics = new HashSet<string>(StringComparer.Ordinal);
-        var failedTopics = new List<string>();
-        var subscriptions = new List<EntityDescriptor>();
-        using var gate = new SemaphoreSlim(TopicConcurrency);
-
-        await Task.WhenAll(topics.Select(async topic =>
+        TimeSpan listElapsed;
+        try
         {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            var queues = Task.Run(() => run.ListQueuesAsync(), token);
+            var topics = Task.Run(() => run.ListTopicsAsync(), token);
+            await Task.WhenAll(queues, topics).ConfigureAwait(false);
+            listElapsed = clock.Elapsed;
+            run.Report(force: true);
+            await Task.WhenAll(run.TopicTasks).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Listing queues or topics failed: stop the subscription work still running.
+            await stop.CancelAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        var now = time.GetUtcNow();
+
+        // Subscriptions of a topic whose listing failed are out of scope, so they aren't marked removed.
+        var topicNames = run.Topics.ToHashSet(StringComparer.Ordinal);
+        bool InScope(EntityPath p) => p.Kind switch
+        {
+            EntityKind.Queue or EntityKind.Topic => true,
+            EntityKind.Subscription => run.SyncedTopics.Contains(p.Topic!) || !topicNames.Contains(p.Topic!),
+            _ => false,
+        };
+
+        var diff = await cache.ReconcileAsync(profileId, run.Found, InScope, now, cancellationToken).ConfigureAwait(false);
+        await cache.PurgeRemovedAsync(profileId, now - RemovedRetention, cancellationToken).ConfigureAwait(false);
+        var all = await cache.LoadAsync(profileId, cancellationToken).ConfigureAwait(false);
+        var stats = new SyncStats(
+            run.Found.Count(e => e.Path.Kind == EntityKind.Queue),
+            run.Topics.Count,
+            run.Found.Count(e => e.Path.Kind == EntityKind.Subscription),
+            run.Requests,
+            listElapsed,
+            clock.Elapsed);
+        Trace.WriteLine($"Sync: {stats.Describe()}");
+        return new SyncOutcome(all, diff, run.FailedTopics, stats);
+    }
+
+    /// <summary>State for one sync. Lists are guarded by <see cref="_lock"/>.</summary>
+    private sealed class Run(
+        IEntityManager entities,
+        IProgress<IReadOnlyList<CachedEntity>>? progress,
+        Stopwatch clock,
+        TimeProvider time,
+        CancellationToken token) : IDisposable
+    {
+        private readonly Lock _lock = new();
+        private readonly SemaphoreSlim _gate = new(RequestConcurrency);
+        private TimeSpan? _lastReport;
+        private int _reportedCount = -1;
+        private int _requests;
+
+        public IReadOnlyList<CachedEntity> Cached { get; set; } = [];
+
+        public List<EntityDescriptor> Found { get; } = [];
+
+        public List<string> Topics { get; } = [];
+
+        public List<Task> TopicTasks { get; } = [];
+
+        public HashSet<string> SyncedTopics { get; } = new(StringComparer.Ordinal);
+
+        public List<string> FailedTopics { get; } = [];
+
+        public int Requests => _requests;
+
+        public async Task ListQueuesAsync()
+        {
+            await foreach (var queue in entities.ListQueuesAsync(token).ConfigureAwait(false))
+            {
+                lock (_lock)
+                {
+                    Found.Add(queue);
+                }
+
+                Report();
+            }
+        }
+
+        public async Task ListTopicsAsync()
+        {
+            await foreach (var topic in entities.ListTopicsAsync(token).ConfigureAwait(false))
+            {
+                lock (_lock)
+                {
+                    Found.Add(topic);
+                    Topics.Add(topic.Path.Name);
+                    TopicTasks.Add(Task.Run(() => SyncTopicAsync(topic.Path.Name), token));
+                }
+
+                Report();
+            }
+        }
+
+        private async Task SyncTopicAsync(string topic)
+        {
             try
             {
                 var subs = new List<EntityDescriptor>();
-                await foreach (var sub in entities.ListSubscriptionsAsync(topic, cancellationToken).ConfigureAwait(false))
+                await _gate.WaitAsync(token).ConfigureAwait(false);
+                try
                 {
-                    subs.Add(sub);
+                    Interlocked.Increment(ref _requests);
+                    await foreach (var sub in entities.ListSubscriptionsAsync(topic, includeRules: false, token).ConfigureAwait(false))
+                    {
+                        subs.Add(sub);
+                    }
+                }
+                finally
+                {
+                    _gate.Release();
                 }
 
-                lock (subscriptions)
+                var withRules = await Task.WhenAll(subs.Select(WithRulesAsync)).ConfigureAwait(false);
+                lock (_lock)
                 {
-                    subscriptions.AddRange(subs);
-                    syncedTopics.Add(topic);
+                    Found.AddRange(withRules);
+                    SyncedTopics.Add(topic);
                 }
+
+                Report();
             }
 #pragma warning disable CA1031 // One topic failing must not lose the rest of the sync.
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                lock (subscriptions)
+                lock (_lock)
                 {
-                    failedTopics.Add(topic);
+                    FailedTopics.Add(topic);
                 }
             }
 #pragma warning restore CA1031
+        }
+
+        /// <summary>Rules travel with their subscription, so routing and search work from the cache alone.</summary>
+        private async Task<EntityDescriptor> WithRulesAsync(EntityDescriptor sub)
+        {
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                Interlocked.Increment(ref _requests);
+                var rules = await entities.GetRulesAsync(sub.Path.Topic!, sub.Path.Name, token).ConfigureAwait(false);
+                return sub.Settings is SubscriptionSettings settings
+                    ? EntityDescriptor.From(sub.Path, settings with { Rules = rules })
+                    : sub;
+            }
             finally
             {
-                gate.Release();
+                _gate.Release();
             }
-        })).ConfigureAwait(false);
+        }
 
-        found.AddRange(subscriptions);
-        var now = time.GetUtcNow();
-
-        // Subscriptions of a topic whose listing failed are out of scope, so they aren't marked removed.
-        bool InScope(EntityPath p) => p.Kind switch
+        /// <summary>Reports the cache overlaid with what has been listed so far, at most every <see cref="ProgressInterval"/>.</summary>
+        public void Report(bool force = false)
         {
-            EntityKind.Queue or EntityKind.Topic => true,
-            EntityKind.Subscription => syncedTopics.Contains(p.Topic!) || !topics.Contains(p.Topic!),
-            _ => false,
-        };
+            if (progress is null)
+            {
+                return;
+            }
 
-        var diff = await cache.ReconcileAsync(profileId, found, InScope, now, cancellationToken).ConfigureAwait(false);
-        await cache.PurgeRemovedAsync(profileId, now - RemovedRetention, cancellationToken).ConfigureAwait(false);
-        var all = await cache.LoadAsync(profileId, cancellationToken).ConfigureAwait(false);
-        return new SyncOutcome(all, diff, failedTopics);
+            EntityDescriptor[] found;
+            lock (_lock)
+            {
+                var elapsed = clock.Elapsed;
+                if (Found.Count == _reportedCount || (!force && _lastReport is { } last && elapsed - last < ProgressInterval))
+                {
+                    return;
+                }
+
+                _lastReport = elapsed;
+                _reportedCount = Found.Count;
+                found = [.. Found];
+            }
+
+            progress.Report(Overlay(Cached, found, time.GetUtcNow()));
+        }
+
+        public void Dispose() => _gate.Dispose();
+    }
+
+    internal static List<CachedEntity> Overlay(IReadOnlyList<CachedEntity> cached, IReadOnlyList<EntityDescriptor> found, DateTimeOffset now)
+    {
+        var byPath = new Dictionary<EntityPath, CachedEntity>(cached.Count);
+        foreach (var entity in cached)
+        {
+            byPath[entity.Path] = entity;
+        }
+
+        foreach (var descriptor in found)
+        {
+            byPath[descriptor.Path] = byPath.TryGetValue(descriptor.Path, out var old)
+                ? old with { Descriptor = descriptor, LastSeen = now, RemovedAt = null, Hidden = false }
+                : new CachedEntity(descriptor, now, now, null);
+        }
+
+        return [.. byPath.Values];
     }
 }

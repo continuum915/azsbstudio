@@ -130,23 +130,49 @@ internal sealed class FakeEntityManager(IEnumerable<EntityDescriptor> entities) 
 
     public int ListCalls { get; private set; }
 
-    public async IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<EntityDescriptor> ListQueuesAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ListCalls++;
-        foreach (var e in All.Where(e => e.Path.Kind is EntityKind.Queue or EntityKind.Topic).ToList())
+        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Queue).ToList())
         {
             await Task.Yield();
             yield return e;
         }
     }
 
-    public async IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<EntityDescriptor> ListTopicsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Subscription && e.Path.Topic == topic).ToList())
+        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Topic).ToList())
         {
             await Task.Yield();
             yield return e;
         }
+    }
+
+    /// <summary>Topics whose subscription listing throws.</summary>
+    public HashSet<string> FailingTopics { get; } = [];
+
+    public int RuleCalls;
+
+    public async IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, bool includeRules, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (FailingTopics.Contains(topic))
+        {
+            throw new InvalidOperationException($"Listing {topic} failed.");
+        }
+
+        foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Subscription && e.Path.Topic == topic).ToList())
+        {
+            await Task.Yield();
+            yield return includeRules || e.Settings is not SubscriptionSettings s ? e : EntityDescriptor.From(e.Path, s with { Rules = [] });
+        }
+    }
+
+    public async Task<IReadOnlyList<RuleSettings>> GetRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref RuleCalls);
+        await Task.Yield();
+        return All.FirstOrDefault(e => e.Path == EntityPath.SubscriptionPath(topic, subscription))?.Settings is SubscriptionSettings s ? s.Rules : [];
     }
 
     public async IAsyncEnumerable<EntityDescriptor> ListRulesAsync(string topic, string subscription, [EnumeratorCancellation] CancellationToken cancellationToken = default)

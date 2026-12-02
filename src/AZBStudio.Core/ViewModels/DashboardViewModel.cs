@@ -205,10 +205,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
     /// <summary>A spike stays highlighted for this many refreshes after it happens.</summary>
     public const int SpikeHoldRefreshes = 3;
 
-    /// <summary>Counts are fetched this many entities at a time.</summary>
-    public const int Parallelism = 8;
-
-    private readonly Func<EntityPath, CancellationToken, Task<EntityRuntimeCounts>> _fetch;
+    private readonly Func<IReadOnlyCollection<EntityPath>, CancellationToken, Task<IReadOnlyList<RuntimeCountsResult>>> _fetch;
     private readonly Action<EntityPath>? _navigate;
     private readonly Action<EntityPath>? _openScheduled;
     private readonly Func<bool> _isActive;
@@ -220,7 +217,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
 
     public DashboardViewModel(
         IEnumerable<EntityRowViewModel> entities,
-        Func<EntityPath, CancellationToken, Task<EntityRuntimeCounts>> fetch,
+        Func<IReadOnlyCollection<EntityPath>, CancellationToken, Task<IReadOnlyList<RuntimeCountsResult>>> fetch,
         Action<EntityPath>? navigate = null,
         ConnectionProfile? profile = null,
         Func<bool>? isActive = null,
@@ -411,7 +408,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>Fetches every entity's counts now ({Parallelism} at a time) and updates the rows together.</summary>
+    /// <summary>Fetches every entity's counts now (in bulk where the namespace allows) and updates the rows together.</summary>
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken cancellationToken)
     {
@@ -424,25 +421,19 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         IsRefreshing = true;
         try
         {
-            using var gate = new SemaphoreSlim(Parallelism);
-            var results = await Task.WhenAll(_all.Select(async row =>
+            IReadOnlyList<(DashboardRowViewModel Row, EntityRuntimeCounts? Counts, string? Error)> results;
+            try
             {
-                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    return (row, counts: await _fetch(row.Path, cancellationToken).ConfigureAwait(false), error: (string?)null);
-                }
-#pragma warning disable CA1031 // One entity failing shouldn't stop the others.
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    return (row, counts: (EntityRuntimeCounts?)null, error: ErrorMessages.Describe(ex, _profile));
-                }
+                var fetched = await _fetch([.. _all.Select(r => r.Path)], cancellationToken).ConfigureAwait(true);
+                results = [.. _all.Zip(fetched, (row, r) => (row, r.Counts, r.Error is null ? null : ErrorMessages.Describe(r.Error, _profile)))];
+            }
+#pragma warning disable CA1031 // A failed refresh shows on every row and is retried on the next one.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var error = ErrorMessages.Describe(ex, _profile);
+                results = [.. _all.Select(row => (row, (EntityRuntimeCounts?)null, (string?)error))];
+            }
 #pragma warning restore CA1031
-                finally
-                {
-                    gate.Release();
-                }
-            })).ConfigureAwait(true);
 
             foreach (var (row, counts, error) in results)
             {
