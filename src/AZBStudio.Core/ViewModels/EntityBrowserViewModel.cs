@@ -3,6 +3,7 @@ using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Search;
 using AZBStudio.Core.Services;
+using AZBStudio.Core.Visibility;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -29,6 +30,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     private readonly Dictionary<EntityPath, EntityRowViewModel> _rows = [];
     private readonly HashSet<string> _expandedTopics = new(StringComparer.Ordinal);
     private readonly EntityIndex _index = new();
+    private HiddenEntityFilter _hide = HiddenEntityFilter.None;
 
     public static IReadOnlyList<FilterChip> Chips { get; } =
     [
@@ -67,6 +69,41 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
     [ObservableProperty]
     public partial int RemovedCount { get; set; }
+
+    /// <summary>Entities the hide rules hide (live ones only).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HiddenSummary), nameof(HasHidden))]
+    public partial int HiddenCount { get; set; }
+
+    public bool HasHidden => HiddenCount > 0;
+
+    /// <summary>Shows hidden entities again, dimmed and tagged "hidden", everywhere they'd normally appear.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HiddenSummary))]
+    public partial bool ShowHidden { get; set; }
+
+    public string HiddenSummary => HiddenCount switch
+    {
+        0 => "Nothing hidden",
+        _ when ShowHidden => $"{HiddenCount:N0} hidden, shown dimmed",
+        var n => $"{n:N0} hidden",
+    };
+
+    /// <summary>The hide rules in force, and the patterns among them that didn't compile.</summary>
+    public HiddenEntityFilter Hide => _hide;
+
+    /// <summary>Whether an entity appears in lists right now: not hidden, or hidden but "Show hidden" is on.</summary>
+    public bool IsShown(EntityPath path) => ShowHidden || !_hide.IsHidden(path);
+
+    /// <summary>Replaces the hide rules and rebuilds the list.</summary>
+    public void SetHideRules(HiddenEntityRules rules)
+    {
+        _hide = new HiddenEntityFilter(rules);
+        ApplyHideRules();
+        Rebuild();
+    }
+
+    partial void OnShowHiddenChanged(bool value) => Rebuild();
 
     /// <summary>Raised after rows are rebuilt, so the counts loader can drop rows that went away.</summary>
     public event EventHandler? RowsRebuilt;
@@ -145,14 +182,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             _rows.Remove(gone);
         }
 
-        var subsByTopic = _rows.Values
-            .Where(r => r.IsSubscription && !r.Entity.Hidden && !r.IsRemoved)
-            .GroupBy(r => r.Path.Topic!)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        foreach (var topic in _rows.Values.Where(r => r.IsTopic))
-        {
-            topic.SubscriptionCount = subsByTopic.GetValueOrDefault(topic.Name);
-        }
+        ApplyHideRules();
 
         _index.Replace(_rows.Values
             .Where(r => !r.Entity.Hidden)
@@ -178,6 +208,12 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         if (path.Kind == EntityKind.Subscription)
         {
             _expandedTopics.Add(path.Topic!);
+        }
+
+        if (row.IsUserHidden && !ShowHidden)
+        {
+            // Following a link to a hidden entity shows hidden entities rather than going nowhere.
+            ShowHidden = true;
         }
 
         Rebuild();
@@ -221,11 +257,12 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
     private List<EntityRowViewModel> BuildRows()
     {
-        var visible = _rows.Values.Where(r => !r.Entity.Hidden);
+        var shown = ShowHidden ? _rows.Values : _rows.Values.Where(r => !r.IsUserHidden);
+        var visible = shown.Where(r => !r.Entity.Hidden);
 
         if (Filter == BrowserFilter.RecentlyRemoved)
         {
-            return Flat(_rows.Values
+            return Flat(shown
                 .Where(r => r.IsRemoved && MatchesSearch(r))
                 .OrderByDescending(r => r.RemovedAt));
         }
@@ -236,7 +273,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             var result = new List<EntityRowViewModel>();
             foreach (var hit in hits)
             {
-                if (_rows.TryGetValue(hit.Path, out var row) && PassesChip(row))
+                if (_rows.TryGetValue(hit.Path, out var row) && PassesChip(row) && (ShowHidden || !row.IsUserHidden))
                 {
                     row.MatchHint = hit.Hint;
                     result.Add(row);
@@ -285,6 +322,31 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         }
 
         return list;
+    }
+
+    private void ApplyHideRules()
+    {
+        var hidden = 0;
+        foreach (var row in _rows.Values)
+        {
+            row.HiddenReason = _hide.Reason(row.Path);
+            if (row.IsUserHidden && !row.IsRemoved)
+            {
+                hidden++;
+            }
+        }
+
+        HiddenCount = hidden;
+
+        // A topic's "n subs" counts the subscriptions the list would show under it.
+        var subsByTopic = _rows.Values
+            .Where(r => r.IsSubscription && !r.Entity.Hidden && !r.IsRemoved && !r.IsUserHidden)
+            .GroupBy(r => r.Path.Topic!)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var topic in _rows.Values.Where(r => r.IsTopic))
+        {
+            topic.SubscriptionCount = subsByTopic.GetValueOrDefault(topic.Name);
+        }
     }
 
     private bool PassesChip(EntityRowViewModel row) => Filter switch

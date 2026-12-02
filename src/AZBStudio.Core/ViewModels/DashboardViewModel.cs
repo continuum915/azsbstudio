@@ -222,9 +222,11 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         ConnectionProfile? profile = null,
         Func<bool>? isActive = null,
         TimeProvider? time = null,
-        Action<EntityPath>? openScheduled = null)
+        Action<EntityPath>? openScheduled = null,
+        Func<EntityPath, bool>? isShown = null)
     {
         ArgumentNullException.ThrowIfNull(entities);
+        var shown = isShown ?? (_ => true);
         _fetch = fetch;
         _navigate = navigate;
         _openScheduled = openScheduled;
@@ -232,7 +234,9 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         _isActive = isActive ?? (() => true);
         _time = time ?? TimeProvider.System;
         // Topics are listed for their scheduled count, which the emulator never reports.
-        _all = [.. entities.Where(r => (r.HasCounts || (r.IsTopic && profile is not EmulatorProfile)) && !r.IsRemoved).Select(r => new DashboardRowViewModel(r.Path, r.KindLetter))];
+        var listed = entities.Where(r => (r.HasCounts || (r.IsTopic && profile is not EmulatorProfile)) && !r.IsRemoved).ToList();
+        _all = [.. listed.Where(r => shown(r.Path)).Select(r => new DashboardRowViewModel(r.Path, r.KindLetter))];
+        HiddenCount = listed.Count - _all.Count;
         // The emulator counts by peeking, which is slow, so it refreshes less often by default.
         SelectedInterval = Intervals.First(i => i.Seconds == (profile is EmulatorProfile ? 15 : 10));
         SelectedSort = Sorts[0];
@@ -256,6 +260,13 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         new(DashboardSort.Scheduled, "Most scheduled"),
         new(DashboardSort.Name, "Name"),
     ];
+
+    /// <summary>Queues, subscriptions and topics left out by the hide rules.</summary>
+    public int HiddenCount { get; }
+
+    public bool HasHidden => HiddenCount > 0;
+
+    public string HiddenText => HiddenCount == 1 ? "1 hidden entity isn't listed." : $"{HiddenCount:N0} hidden entities aren't listed.";
 
     public string Title => _profile is null ? "Live counts" : $"Live counts · {_profile.Name}";
 

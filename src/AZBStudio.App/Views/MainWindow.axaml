@@ -187,6 +187,65 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <!-- Hide rules: what's hidden from the sidebar, search, live counts and the routing map -->
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="12,0,10,4">
+            <TextBlock Text="{Binding Browser.HiddenSummary}" Classes="muted small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <CheckBox Grid.Column="1" Content="Show" FontSize="12" MinHeight="0" IsVisible="{Binding Browser.HasHidden}"
+                      IsChecked="{Binding Browser.ShowHidden}"
+                      ToolTip.Tip="Show hidden entities, dimmed, in the sidebar, search, live counts and the routing map" />
+            <Button Grid.Column="2" Classes="btn ghost sm" Content="Hide rules…"
+                    ToolTip.Tip="Hide queues and topics you don't care about, such as MassTransit _error and _skipped queues">
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedRight">
+                  <StackPanel Width="340" Spacing="10" Margin="4">
+                    <TextBlock Text="Hide queues and topics" FontWeight="SemiBold" />
+                    <TextBlock Classes="muted small" TextWrapping="Wrap"
+                               Text="Hidden entities are left out of the sidebar, search, live counts and the routing map for this profile. Nothing changes in the namespace." />
+                    <CheckBox IsChecked="{Binding HideMassTransitSideQueues}">
+                      <TextBlock Text="Hide MassTransit _error and _skipped queues" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="Hide names matching, one per line" Classes="small" />
+                      <TextBox Text="{Binding HidePatternsText}" AcceptsReturn="True" TextWrapping="NoWrap" Height="96"
+                               FontFamily="{DynamicResource MonoFont}"
+                               PlaceholderText="*_error&#10;test-*&#10;re:^temp\d+$" />
+                      <TextBlock Classes="muted small" TextWrapping="Wrap"
+                                 Text="* matches anything, ? one character. Start a line with re: for a regular expression. Hiding a topic hides its subscriptions." />
+                      <TextBlock Text="{Binding HidePatternProblem}" IsVisible="{Binding HasHidePatternProblem}" Classes="small"
+                                 Foreground="{DynamicResource Err}" TextWrapping="Wrap" />
+                      <Button Classes="btn sm primary" HorizontalAlignment="Right" Content="Apply patterns"
+                              Command="{Binding ApplyHidePatternsCommand}" IsEnabled="{Binding HidePatternsChanged}" />
+                    </StackPanel>
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="Hidden one by one" Classes="small" />
+                      <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding !HasHiddenPaths}"
+                                 Text="Right-click a queue, topic or subscription in the list to hide it." />
+                      <ScrollViewer MaxHeight="160" IsVisible="{Binding HasHiddenPaths}">
+                        <ItemsControl ItemsSource="{Binding HiddenPaths}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock Text="{Binding}" Classes="small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+                                <Button Grid.Column="1" Classes="btn ghost sm" Content="Show"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).UnhidePathCommand}"
+                                        CommandParameter="{Binding}" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource Border}" />
+                    <Grid ColumnDefinitions="*,Auto">
+                      <CheckBox IsChecked="{Binding Browser.ShowHidden}" Content="Show hidden, dimmed" />
+                      <Button Grid.Column="1" Classes="btn ghost sm danger" Content="Clear all" Command="{Binding ClearHideRulesCommand}"
+                              ToolTip.Tip="Remove every hide rule for this profile" />
+                    </Grid>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+          </Grid>
           <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding SidebarFootText}" Classes="muted small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -210,9 +269,19 @@
           </Border>
           <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}"
                    ScrollViewer.HorizontalScrollBarVisibility="Auto">
+            <!-- One menu for the whole list (not one per row, which would slow scrolling); right-click selects the row first. -->
+            <ListBox.ContextMenu>
+              <ContextMenu IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <MenuItem Header="Hide" Command="{Binding HideEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsUserHidden, FallbackValue=True}" />
+                <MenuItem Header="Show again" Command="{Binding UnhideEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsUserHidden, FallbackValue=False}" />
+                <MenuItem Header="Hide all with names like this…" Command="{Binding HideLikeCommand}" CommandParameter="{Binding Browser.SelectedRow}" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:EntityRowViewModel">
-                <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}">
+                <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}" Classes.userhidden="{Binding IsUserHidden}">
                   <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" Height="28" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
                     <!-- Row parts that only some rows need are built only for those rows (null content builds nothing),
                          because the list rebuilds a row's controls each time it scrolls into view. -->
@@ -254,6 +323,9 @@
                                 </DataTemplate>
                                 <DataTemplate DataType="vm:RemovedRowTag">
                                   <Border Classes="tag del"><TextBlock Text="{Binding Text}" /></Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="vm:HiddenRowTag">
+                                  <Border Classes="tag hid" ToolTip.Tip="{Binding Reason}"><TextBlock Text="{Binding Text}" /></Border>
                                 </DataTemplate>
                               </ItemsControl.DataTemplates>
                             </ItemsControl>

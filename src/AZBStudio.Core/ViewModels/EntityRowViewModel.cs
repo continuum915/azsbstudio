@@ -126,8 +126,16 @@ public sealed partial class EntityRowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(Tags), nameof(IfTagged))]
     public partial bool IsNew { get; set; }
 
+    /// <summary>Why the user's hide rules hide this row ("Matches *_error"), or null when they don't.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUserHidden), nameof(Tags), nameof(IfTagged))]
+    public partial string? HiddenReason { get; set; }
+
+    /// <summary>Hidden by the user's hide rules (not to be confused with removed rows the cache has hidden).</summary>
+    public bool IsUserHidden => HiddenReason is not null;
+
     /// <summary>This row when it has any <see cref="Tags"/>, otherwise null. Used like <see cref="IfTopic"/>.</summary>
-    public EntityRowViewModel? IfTagged => HasFilterTag || HasForward || IsNew || IsRemoved ? this : null;
+    public EntityRowViewModel? IfTagged => HasFilterTag || HasForward || IsNew || IsRemoved || IsUserHidden ? this : null;
 
     /// <summary>
     /// The small tags shown after the name (filter, forward, new, deleted). Most rows have none, so the
@@ -161,6 +169,11 @@ public sealed partial class EntityRowViewModel : ViewModelBase
             if (IsRemoved)
             {
                 tags.Add(new RemovedRowTag());
+            }
+
+            if (HiddenReason is { } reason)
+            {
+                tags.Add(new HiddenRowTag(reason));
             }
 
             return tags;

@@ -231,6 +231,24 @@ so later changes can tell what they would be undoing.
   scheduled count links to that entity's Scheduled tab, and there is a "Most scheduled" sort. On the emulator topics
   are left out, because it reports no counts and a topic's scheduled messages can't be peeked.
 
+## Hiding entities
+
+- **Hiding is local and per profile.** Rules live in `hidden-entities.json` beside `profiles.json`, keyed by profile
+  id, not on the profile itself, so editing a profile can't drop them. Deleting a profile deletes its rules. Nothing
+  changes in the namespace.
+- **Three kinds of rule:** entities hidden one by one (right-click a row), name patterns, and a "Hide MassTransit
+  _error and _skipped queues" box. The box matches by name suffix alone, so orphaned error queues whose endpoint is
+  gone are hidden too. Hiding a topic hides its subscriptions.
+- **Patterns** match the whole name, ignoring case, with `*` and `?` wildcards; a subscription is also matched by its
+  full path (`orders/subscriptions/*`). `re:` makes the rest a regular expression (unanchored, 100 ms timeout). An
+  invalid one hides nothing and is named in the panel. Lines starting with `#` are ignored.
+- **Hidden means gone from lists:** the sidebar tree, chips, search, live counts and the routing map (sections, lines
+  and problems, and the problem badge). Links from shown entities to hidden ones stay, so a forward chain still reads
+  end to end, and following one turns on "Show". "Show" brings hidden entities back dimmed and tagged "hidden" until
+  it's turned off or the profile is switched.
+- **The context menu belongs to the list, not each row,** so scrolling long lists stays cheap; right-click selects
+  the row first.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and

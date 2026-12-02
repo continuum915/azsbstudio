@@ -10,6 +10,7 @@
         <TextBlock Classes="h1" Text="Routing map" />
         <TextBlock Classes="muted" TextWrapping="Wrap"
                    Text="Every topic with its subscriptions' filters and forward chains, then queues that forward. Click any name to open it." />
+        <TextBlock Classes="muted small" Text="{Binding HiddenText}" IsVisible="{Binding HasHidden}" TextWrapping="Wrap" />
       </StackPanel>
     </Border>
     <ScrollViewer>

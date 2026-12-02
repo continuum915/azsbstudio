@@ -14,3 +14,6 @@ public sealed record NewRowTag() : EntityRowTag("new");
 
 /// <summary>Gone from the namespace since the last sync.</summary>
 public sealed record RemovedRowTag() : EntityRowTag("deleted");
+
+/// <summary>Hidden by the user's hide rules, shown only while "Show hidden" is on.</summary>
+public sealed record HiddenRowTag(string Reason) : EntityRowTag("hidden");

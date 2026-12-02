@@ -178,6 +178,8 @@
   <Style Selector="Border.tag.new"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
   <Style Selector="Border.tag.new > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
   <Style Selector="Border.tag.del"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.hid"><Setter Property="Background" Value="{DynamicResource Surface2}" /></Style>
+  <Style Selector="Border.tag.hid > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Muted}" /></Style>
   <Style Selector="Border.tag.del > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
 
   <!-- Counts -->
@@ -190,6 +192,11 @@
   <Style Selector="TextBlock.cnt.bad, TextBlock.bad">
     <Setter Property="Foreground" Value="{DynamicResource Err}" />
     <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Rows hidden by hide rules, shown while "Show hidden" is on -->
+  <Style Selector="StackPanel.userhidden">
+    <Setter Property="Opacity" Value="0.55" />
   </Style>
 
   <!-- Removed rows: struck through and dimmed -->
