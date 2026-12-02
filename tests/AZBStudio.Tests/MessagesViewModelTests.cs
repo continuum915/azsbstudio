@@ -37,6 +37,78 @@ public sealed class MessagesViewModelTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Load_more_appends_to_the_list_without_rebuilding_it()
+    {
+        _service.Queue(Orders).AddRange(Enumerable.Range(1, 120).Select(i => FakeMessageService.Message(i, i % 2 == 0 ? "Even" : "Odd")));
+        var vm = Create();
+        await vm.PeekCommand.ExecuteAsync(null);
+        vm.FilterText = "subject:Even";
+        vm.SelectedMessage = vm.Messages[3];
+        var selected = vm.SelectedMessage;
+        var resets = 0;
+        var added = 0;
+        vm.Messages.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++;
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add) added++;
+        };
+
+        await vm.LoadMoreCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, resets); // a rebuild would jump the list back to the top
+        Assert.Equal(25, added); // only the new rows that match the filter
+        Assert.Equal(50, vm.Messages.Count);
+        Assert.All(vm.Messages, m => Assert.Equal(0, m.SequenceNumber % 2));
+        Assert.Same(selected, vm.SelectedMessage);
+        Assert.Equal(100, vm.LoadedCount);
+        Assert.True(vm.HasMore);
+        Assert.False(vm.IsLoadingMore);
+    }
+
+    [Fact]
+    public async Task Batch_size_sets_how_many_each_load_reads()
+    {
+        _service.Queue(Orders).AddRange(Enumerable.Range(1, 300).Select(i => FakeMessageService.Message(i)));
+        var vm = new MessagesViewModel(Orders, SubQueue.None, _service, _profile, _dialogs,
+            counts: () => new EntityRuntimeCounts(300, 0, 0, 0, DateTimeOffset.UnixEpoch))
+        { BatchSize = 250 };
+
+        await vm.PeekCommand.ExecuteAsync(null);
+        Assert.Equal(250, vm.Messages.Count);
+        Assert.True(vm.HasMore);
+        Assert.Equal("250 of about 300 loaded. Scroll down for more.", vm.LoadedText);
+
+        await vm.LoadMoreCommand.ExecuteAsync(null);
+        Assert.Equal(300, vm.Messages.Count);
+        Assert.False(vm.HasMore);
+        Assert.Equal("All 300 messages loaded", vm.LoadedText);
+    }
+
+    [Fact]
+    public async Task Load_x_reads_any_number_in_pages()
+    {
+        _service.Queue(Orders).AddRange(Enumerable.Range(1, 1200).Select(i => FakeMessageService.Message(i)));
+        var vm = Create();
+        vm.BatchSize = 1000;
+        Assert.Equal("Load 1,000", vm.LoadMoreLabel);
+
+        await vm.PeekCommand.ExecuteAsync(null);
+        Assert.Equal(1000, vm.Messages.Count);
+        Assert.True(vm.HasMore);
+        Assert.Equal("Load 1,000 more", vm.LoadMoreLabel);
+
+        await vm.LoadMoreCommand.ExecuteAsync(null);
+        Assert.Equal(1200, vm.Messages.Count);
+        Assert.Equal(Enumerable.Range(1, 1200).Select(i => (long)i), vm.Messages.Select(m => m.SequenceNumber));
+        Assert.False(vm.HasMore);
+
+        vm.BatchSize = 0;
+        Assert.Equal(1, vm.BatchSize);
+        vm.BatchSize = 10_000_000;
+        Assert.Equal(MessagesViewModel.MaxLoad, vm.BatchSize);
+    }
+
+    [Fact]
     public async Task Empty_queue_says_so()
     {
         var vm = Create();

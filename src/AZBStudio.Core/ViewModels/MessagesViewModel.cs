@@ -94,7 +94,11 @@ public sealed record PropertyRow(string Name, string Value);
 /// </summary>
 public sealed partial class MessagesViewModel : ViewModelBase
 {
+    /// <summary>How many messages a peek or "load more" reads by default.</summary>
     public const int PageSize = 50;
+
+    /// <summary>The most one load can read, so a typo can't try to hold millions of messages in memory.</summary>
+    public const int MaxLoad = 50_000;
 
     /// <summary>"Search all" and "Resubmit all" read at most this many messages.</summary>
     public const int MaxScan = 5000;
@@ -267,7 +271,56 @@ public sealed partial class MessagesViewModel : ViewModelBase
     public partial bool CanStop { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadedText))]
     public partial bool HasMore { get; set; }
+
+    /// <summary>
+    /// How many messages Peek and each "load more" read (the "Load X" box), from 1 to <see cref="MaxLoad"/>.
+    /// Scrolling to the end of the list loads the next batch of this size.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadMoreLabel))]
+    public partial int BatchSize { get; set; } = PageSize;
+
+    partial void OnBatchSizeChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 1, MaxLoad);
+        if (clamped != value)
+        {
+            BatchSize = clamped;
+        }
+    }
+
+    public string LoadMoreLabel => _all.Count == 0 ? $"Load {BatchSize:N0}" : $"Load {BatchSize:N0} more";
+
+    /// <summary>The next batch is loading (from scrolling to the end, or the Load more button).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoadedText))]
+    public partial bool IsLoadingMore { get; set; }
+
+    /// <summary>"150 of 1,234 loaded", shown under the list.</summary>
+    public string LoadedText
+    {
+        get
+        {
+            if (IsLoadingMore)
+            {
+                return $"{_all.Count:N0} loaded. Loading more…";
+            }
+
+            var counts = _counts?.Invoke();
+            long? total = counts is null ? null : IsDeadLetter ? counts.DeadLetter : counts.Active;
+            var loaded = _all.Count;
+            if (!HasMore)
+            {
+                return loaded == 0 ? string.Empty : $"All {loaded:N0} {Plural(loaded, "message")} loaded";
+            }
+
+            return total is { } t && t > loaded
+                ? $"{loaded:N0} of about {t:N0} loaded. Scroll down for more."
+                : $"{loaded:N0} loaded. Scroll down for more.";
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStatus))]
@@ -375,13 +428,14 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanRead))]
     private async Task PeekAsync(CancellationToken cancellationToken)
     {
-        await RunAsync(async () =>
+        var size = BatchSize;
+        await RunAsync(async token =>
         {
-            var page = await _messages!.PeekAsync(Path, SubQueue, fromSequenceNumber: null, PageSize, cancellationToken).ConfigureAwait(true);
-            _catalog?.Record(Path, page);
-            Replace(page);
+            var read = await PeekManyAsync(null, size, token).ConfigureAwait(true);
+            Replace(read.Messages);
+            HasMore = read.Full;
             Status = null;
-        }, busyText: "Loading messages…").ConfigureAwait(true);
+        }, cancellationToken, busyText: "Loading messages…", stoppable: size > ScanPage).ConfigureAwait(true);
     }
 
     [RelayCommand(CanExecute = nameof(CanRead))]
@@ -393,19 +447,39 @@ public sealed partial class MessagesViewModel : ViewModelBase
             return;
         }
 
-        await RunAsync(async () =>
+        IsLoadingMore = true;
+        try
+        {
+            await LoadNextBatchAsync(cancellationToken).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsLoadingMore = false;
+        }
+    }
+
+    private async Task LoadNextBatchAsync(CancellationToken cancellationToken)
+    {
+        var size = BatchSize;
+        await RunAsync(async token =>
         {
             var from = _all.Max(m => m.SequenceNumber) + 1;
-            var page = await _messages!.PeekAsync(Path, SubQueue, from, PageSize, cancellationToken).ConfigureAwait(true);
-            _catalog?.Record(Path, page);
-            foreach (var m in page)
+            var read = await PeekManyAsync(from, size, token).ConfigureAwait(true);
+            var known = _all.Select(m => m.SequenceNumber).ToHashSet();
+            var added = new List<MessageRowViewModel>(read.Messages.Count);
+            foreach (var m in read.Messages)
             {
-                Add(new MessageRowViewModel(m));
+                if (known.Add(m.SequenceNumber))
+                {
+                    var row = new MessageRowViewModel(m);
+                    Add(row);
+                    added.Add(row);
+                }
             }
 
-            HasMore = page.Count == PageSize;
-            ApplyFilter();
-        }).ConfigureAwait(true);
+            HasMore = read.Full;
+            Append(added);
+        }, cancellationToken, keepStatus: true, stoppable: size > ScanPage).ConfigureAwait(true);
     }
 
     /// <summary>Peeks everything (up to <see cref="MaxScan"/>) so the filter covers the whole queue.</summary>
@@ -569,7 +643,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 + (all.Truncated ? $" Only the first {MaxScan:N0} were moved; run it again for the rest." : string.Empty);
             StatusIsError = done < sequences.Count;
             await NotifyChangedAsync().ConfigureAwait(true);
-            Replace(await _messages.PeekAsync(Path, SubQueue, null, PageSize, token).ConfigureAwait(true));
+            Replace(await _messages.PeekAsync(Path, SubQueue, null, BatchSize, token).ConfigureAwait(true));
         }, cancellationToken, keepStatus: true).ConfigureAwait(true);
     }
 
@@ -592,7 +666,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 : $"Resubmitted {done} of {sequences.Count}. The rest were no longer in the dead-letter queue.";
             StatusIsError = done != sequences.Count;
             await NotifyChangedAsync().ConfigureAwait(true);
-            var page = await _messages.PeekAsync(Path, SubQueue, null, PageSize, token).ConfigureAwait(true);
+            var page = await _messages.PeekAsync(Path, SubQueue, null, BatchSize, token).ConfigureAwait(true);
             Replace(page);
         }, cancellationToken, keepStatus: true).ConfigureAwait(true);
     }
@@ -743,7 +817,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
             {
                 finished = true;
                 Status = $"Purge stopped after {deleted:N0} {Plural(deleted, "message")}.";
-                Replace(await _messages!.PeekAsync(Path, SubQueue, null, PageSize, CancellationToken.None).ConfigureAwait(true));
+                Replace(await _messages!.PeekAsync(Path, SubQueue, null, BatchSize, CancellationToken.None).ConfigureAwait(true));
             }
 
             await NotifyChangedAsync().ConfigureAwait(true);
@@ -768,6 +842,38 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     private Task<bool> ConfirmAsync(string title, string message, string label, string? typed = null) =>
         _dialogs?.ConfirmAsync(title, message, label, typed) ?? Task.FromResult(true);
+
+    /// <summary>
+    /// Peeks up to <paramref name="count"/> messages from <paramref name="from"/>, in pages, since one peek can return
+    /// fewer than asked. <c>Full</c> means the count was reached, so there may be more.
+    /// </summary>
+    private async Task<(List<ServiceBusMessageView> Messages, bool Full)> PeekManyAsync(long? from, int count, CancellationToken cancellationToken)
+    {
+        var all = new List<ServiceBusMessageView>(Math.Min(count, ScanPage));
+        while (all.Count < count)
+        {
+            var page = await _messages!.PeekAsync(Path, SubQueue, from, Math.Min(ScanPage, count - all.Count), cancellationToken).ConfigureAwait(true);
+            if (page.Count == 0)
+            {
+                break;
+            }
+
+            all.AddRange(page);
+            _catalog?.Record(Path, page);
+            from = page.Max(m => m.SequenceNumber) + 1;
+            if (count > ScanPage)
+            {
+                Status = $"Loading messages… {all.Count:N0} of {count:N0}";
+            }
+        }
+
+        if (count > ScanPage && Status?.StartsWith("Loading messages…", StringComparison.Ordinal) == true)
+        {
+            Status = null;
+        }
+
+        return (all, all.Count >= count);
+    }
 
     /// <summary>Peeks from the start in pages until the end or <see cref="MaxScan"/>.</summary>
     private async Task<(List<ServiceBusMessageView> Messages, bool Truncated)> ScanAsync(Action<int> progress, CancellationToken cancellationToken)
@@ -845,6 +951,8 @@ public sealed partial class MessagesViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(HasRows));
             OnPropertyChanged(nameof(LoadedCount));
+            OnPropertyChanged(nameof(LoadedText));
+            OnPropertyChanged(nameof(LoadMoreLabel));
             ExportCommand.NotifyCanExecuteChanged();
         }
     }
@@ -870,7 +978,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
             Add(new MessageRowViewModel(m));
         }
 
-        HasMore = page.Count == PageSize;
+        HasMore = page.Count == BatchSize;
         ApplyFilter();
         SelectedMessage = Messages.FirstOrDefault();
     }
@@ -896,16 +1004,45 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnFilterResultChanged();
     }
 
+    private bool IsVisible(MessageRowViewModel row, string? type) =>
+        _filter.Matches(row.Searchable) && (type is null || row.Envelope?.TypeShortName == type);
+
+    private string? TypeFilter => SelectedTypeFilter is { } t && t != AnyType ? t : null;
+
+    /// <summary>
+    /// Adds newly loaded rows to the end of the visible list without rebuilding it, so the list keeps its scroll
+    /// position and selection while more messages load.
+    /// </summary>
+    private void Append(IReadOnlyList<MessageRowViewModel> rows)
+    {
+        var type = TypeFilter;
+        foreach (var row in rows)
+        {
+            if (IsVisible(row, type))
+            {
+                Messages.Add(row);
+            }
+        }
+
+        UpdateTypeFilters();
+        if (SelectedMessage is null)
+        {
+            SelectedMessage = Messages.FirstOrDefault();
+        }
+
+        OnCheckedChanged();
+        OnFilterResultChanged();
+    }
+
     /// <summary>Rebuilds the visible list from the loaded rows. Hidden rows are unchecked, so actions only touch what's shown.</summary>
     private void ApplyFilter()
     {
-        var type = SelectedTypeFilter is { } t && t != AnyType ? t : null;
+        var type = TypeFilter;
         var selected = SelectedMessage;
         Messages.Clear();
         foreach (var row in _all)
         {
-            var visible = _filter.Matches(row.Searchable) && (type is null || row.Envelope?.TypeShortName == type);
-            if (visible)
+            if (IsVisible(row, type))
             {
                 Messages.Add(row);
             }
@@ -915,13 +1052,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
         }
 
-        var types = _all.Select(r => r.Envelope?.TypeShortName).Where(n => n is not null).Select(n => n!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        if (!types.SequenceEqual(TypeFilters.Skip(1)))
-        {
-            var keep = SelectedTypeFilter;
-            TypeFilters = [AnyType, .. types];
-            SelectedTypeFilter = keep is not null && TypeFilters.Contains(keep) ? keep : AnyType;
-        }
+        UpdateTypeFilters();
 
         if (selected is not null && Messages.Contains(selected))
         {
@@ -936,6 +1067,17 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnFilterResultChanged();
     }
 
+    private void UpdateTypeFilters()
+    {
+        var types = _all.Select(r => r.Envelope?.TypeShortName).Where(n => n is not null).Select(n => n!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (!types.SequenceEqual(TypeFilters.Skip(1)))
+        {
+            var keep = SelectedTypeFilter;
+            TypeFilters = [AnyType, .. types];
+            SelectedTypeFilter = keep is not null && TypeFilters.Contains(keep) ? keep : AnyType;
+        }
+    }
+
     private void OnFilterResultChanged()
     {
         OnPropertyChanged(nameof(IsFiltered));
@@ -944,6 +1086,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasRows));
         OnPropertyChanged(nameof(LoadedCount));
+        OnPropertyChanged(nameof(LoadedText));
         OnPropertyChanged(nameof(ExportLabel));
         ResubmitAllCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();

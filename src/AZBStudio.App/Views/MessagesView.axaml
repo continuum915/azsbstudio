@@ -3,15 +3,21 @@
              xmlns:vm="using:AZBStudio.Core.ViewModels"
              x:Class="AZBStudio.App.Views.MessagesView"
              x:DataType="vm:MessagesViewModel">
-  <StackPanel Spacing="10">
+  <DockPanel>
+  <StackPanel DockPanel.Dock="Top" Spacing="10">
     <Border Classes="card" Padding="14,12" IsVisible="{Binding IsForwarded}">
       <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ForwardedText}" />
     </Border>
     <!-- Toolbar -->
     <StackPanel Spacing="8" IsVisible="{Binding IsNotForwarded}">
       <WrapPanel ItemSpacing="8" LineSpacing="6">
-        <Button Classes="btn" Content="↻ Peek" Command="{Binding PeekCommand}" ToolTip.Tip="Look at messages without locking or removing them" />
-        <Button Classes="btn" Content="Load more" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Classes="btn" Content="↻ Peek" Command="{Binding PeekCommand}" ToolTip.Tip="Look at messages without locking or removing them" />
+          <NumericUpDown Value="{Binding BatchSize}" Minimum="1" Maximum="50000" Increment="50"
+                         FormatString="0" MinWidth="120" ClipValueToMinMax="True" VerticalAlignment="Center"
+                         ToolTip.Tip="How many messages Peek and each Load more read. Type any number up to 50,000." />
+          <TextBlock Classes="muted small" Text="at a time" VerticalAlignment="Center" />
+        </StackPanel>
         <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"
                 ToolTip.Tip="Lock up to 10 messages so you can complete, abandon or dead-letter them" />
         <Button Classes="btn primary" Content="{Binding ResubmitLabel}" Command="{Binding ResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
@@ -51,10 +57,12 @@
     <Border Classes="card" Padding="14,12" IsVisible="{Binding IsEmpty}">
       <TextBlock Classes="muted" Text="{Binding EmptyText}" />
     </Border>
+  </StackPanel>
 
-    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}">
+    <!-- List and detail fill the rest of the window. The list scrolls on its own and loads the next batch at the end. -->
+    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}" Margin="0,10,0,0" MinHeight="240">
       <!-- List -->
-      <Border Classes="card" Padding="0" VerticalAlignment="Top">
+      <Border Classes="card" Padding="0">
         <DockPanel>
         <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,6">
           <StackPanel Orientation="Horizontal" Spacing="10">
@@ -64,7 +72,14 @@
             </TextBlock>
           </StackPanel>
         </Border>
-        <ListBox Classes="msgs" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}" MaxHeight="560" Background="Transparent">
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,6">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Classes="muted small" Text="{Binding LoadedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="1" Classes="btn sm" Content="{Binding LoadMoreLabel}" Command="{Binding LoadMoreCommand}"
+                    ToolTip.Tip="Read the next messages after the ones shown. Scrolling to the end of the list loads more too." />
+          </Grid>
+        </Border>
+        <ListBox x:Name="MessageList" Classes="msgs" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}" Background="Transparent">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:MessageRowViewModel">
               <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" Margin="0,4">
@@ -100,8 +115,9 @@
       </Border>
 
       <!-- Detail -->
-      <Border Grid.Column="2" Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding HasSelection}">
-        <StackPanel Spacing="8">
+      <Border Grid.Column="2" Classes="card" Padding="0" IsVisible="{Binding HasSelection}">
+        <ScrollViewer>
+        <StackPanel Spacing="8" Margin="14,12">
           <StackPanel Spacing="8" IsVisible="{Binding IsSelectedMassTransit}">
             <TextBlock Classes="section" Text="MassTransit" />
             <ItemsControl ItemsSource="{Binding SelectedMassTransit}">
@@ -141,7 +157,8 @@
             <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
           </Border>
         </StackPanel>
+        </ScrollViewer>
       </Border>
     </Grid>
-  </StackPanel>
+  </DockPanel>
 </UserControl>

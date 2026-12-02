@@ -72,7 +72,33 @@
       </StackPanel>
     </Border>
 
-    <ScrollViewer>
+    <Panel>
+    <!-- Messages, Dead-letter and Scheduled fill the window; their lists scroll on their own and load more at the end. -->
+    <Panel Margin="20,16,20,16" IsVisible="{Binding IsListTab}">
+      <!-- Messages / Dead-letter -->
+      <Panel IsVisible="{Binding IsMessagesTab}">
+        <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding Messages}" /></Panel>
+      </Panel>
+      <Panel IsVisible="{Binding IsDeadLetterTab}">
+        <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding DeadLetters}" /></Panel>
+      </Panel>
+      <Border Classes="card" Padding="14,12" VerticalAlignment="Top">
+        <Border.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!HasMessages" />
+            <Binding Path="IsMessagesOrDeadLetterTab" />
+          </MultiBinding>
+        </Border.IsVisible>
+        <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
+      </Border>
+
+      <!-- Scheduled -->
+      <Panel IsVisible="{Binding IsScheduledTab}">
+        <Panel IsVisible="{Binding HasScheduled}"><views:ScheduledView DataContext="{Binding Scheduled}" /></Panel>
+      </Panel>
+    </Panel>
+
+    <ScrollViewer IsVisible="{Binding IsScrollingTab}">
       <StackPanel Margin="20,16,20,28" Spacing="14">
         <!-- Routing & send -->
         <Panel IsVisible="{Binding IsRoutingTab}">
@@ -80,28 +106,6 @@
           <Border Classes="card" Padding="14,12" IsVisible="{Binding !HasRouting}">
             <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no routing. Its last-known settings are on the Settings tab." />
           </Border>
-        </Panel>
-
-        <!-- Messages / Dead-letter -->
-        <Panel IsVisible="{Binding IsMessagesTab}">
-          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding Messages}" /></Panel>
-        </Panel>
-        <Panel IsVisible="{Binding IsDeadLetterTab}">
-          <Panel IsVisible="{Binding HasMessages}"><views:MessagesView DataContext="{Binding DeadLetters}" /></Panel>
-        </Panel>
-        <Border Classes="card" Padding="14,12">
-          <Border.IsVisible>
-            <MultiBinding Converter="{x:Static BoolConverters.And}">
-              <Binding Path="!HasMessages" />
-              <Binding Path="IsMessagesOrDeadLetterTab" />
-            </MultiBinding>
-          </Border.IsVisible>
-          <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
-        </Border>
-
-        <!-- Scheduled -->
-        <Panel IsVisible="{Binding IsScheduledTab}">
-          <Panel IsVisible="{Binding HasScheduled}"><views:ScheduledView DataContext="{Binding Scheduled}" /></Panel>
         </Panel>
 
         <!-- Rules -->
@@ -153,5 +157,6 @@
         </Border>
       </StackPanel>
     </ScrollViewer>
+    </Panel>
   </DockPanel>
 </UserControl>
