@@ -32,10 +32,10 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised
   in routing.
-- Hide rules per profile: hide a queue, topic or subscription from its right-click menu, hide by name pattern
-  (`*_error`, `test-*`, or `re:` for a regular expression), or tick one box to hide every MassTransit `_error` and
-  `_skipped` queue. Hidden entities are left out of the sidebar, search, live counts and the routing map until
-  "Show" brings them back dimmed.
+- Sidebar filter, saved per connection: entity types, MassTransit queue roles (endpoint, `_error`, `_skipped`, each
+  Show, Hide or Only), forwarding and dead-letter state, include and exclude name patterns (`test-*`, or `re:` for a
+  regular expression), and entities hidden from the right-click menu. Active filters show as removable pills; search
+  and live counts follow the filter, while the routing map always shows everything.
 - Create, edit and delete queues, topics, subscriptions and rules, on the emulator too (admin API in emulator 2.0+), with "Save to Config.json" so emulator changes survive restarts.
 
 ## Solution layout

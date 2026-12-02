@@ -261,12 +261,14 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         new(DashboardSort.Name, "Name"),
     ];
 
-    /// <summary>Queues, subscriptions and topics left out by the hide rules.</summary>
+    /// <summary>Queues, subscriptions and topics left out by the sidebar filter.</summary>
     public int HiddenCount { get; }
 
     public bool HasHidden => HiddenCount > 0;
 
-    public string HiddenText => HiddenCount == 1 ? "1 hidden entity isn't listed." : $"{HiddenCount:N0} hidden entities aren't listed.";
+    public string HiddenText => HiddenCount == 1
+        ? "1 entity is left out by the sidebar filter."
+        : $"{HiddenCount:N0} entities are left out by the sidebar filter.";
 
     public string Title => _profile is null ? "Live counts" : $"Live counts · {_profile.Name}";
 

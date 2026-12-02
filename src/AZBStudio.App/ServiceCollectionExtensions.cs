@@ -1,12 +1,12 @@
 using AZBStudio.App.Views;
 using AZBStudio.Core.Cache;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
 using AZBStudio.Core.ViewModels;
-using AZBStudio.Core.Visibility;
 using AZBStudio.Emulator;
 using AZBStudio.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +30,7 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<ISendTemplateStore>(_ => new JsonSendTemplateStore(AppPaths.TemplatesFile));
         services.AddSingleton<IScheduledLog>(_ => new JsonScheduledLog(AppPaths.ScheduledFile));
-        services.AddSingleton<IHiddenEntityStore>(_ => new JsonHiddenEntityStore(AppPaths.HiddenEntitiesFile));
+        services.AddSingleton<IViewFilterStore>(_ => new JsonViewFilterStore(AppPaths.ViewFiltersFile));
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

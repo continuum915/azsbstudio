@@ -1,25 +1,27 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
-namespace AZBStudio.Core.Visibility;
+namespace AZBStudio.Core.Filtering;
 
-/// <summary>Each profile's <see cref="HiddenEntityRules"/>.</summary>
-public interface IHiddenEntityStore
+/// <summary>Each profile's <see cref="EntityViewFilter"/>.</summary>
+public interface IViewFilterStore
 {
-    Task<HiddenEntityRules> LoadAsync(Guid profileId, CancellationToken cancellationToken = default);
+    Task<EntityViewFilter> LoadAsync(Guid profileId, CancellationToken cancellationToken = default);
 
-    Task SaveAsync(Guid profileId, HiddenEntityRules rules, CancellationToken cancellationToken = default);
+    Task SaveAsync(Guid profileId, EntityViewFilter filter, CancellationToken cancellationToken = default);
 
-    /// <summary>Forgets the rules of a deleted profile.</summary>
+    /// <summary>Forgets the filter of a deleted profile.</summary>
     Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Keeps every profile's rules in one indented JSON file, written through a temp file.</summary>
-public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore, IDisposable
+/// <summary>Keeps every profile's filter in one indented JSON file, written through a temp file.</summary>
+public sealed class JsonViewFilterStore(string filePath) : IViewFilterStore, IDisposable
 {
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -28,13 +30,13 @@ public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore,
 
     public void Dispose() => _gate.Dispose();
 
-    public async Task<HiddenEntityRules> LoadAsync(Guid profileId, CancellationToken cancellationToken = default)
+    public async Task<EntityViewFilter> LoadAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var all = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            return all.GetValueOrDefault(profileId) ?? HiddenEntityRules.None;
+            return all.GetValueOrDefault(profileId) ?? EntityViewFilter.Default;
         }
         finally
         {
@@ -42,18 +44,18 @@ public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore,
         }
     }
 
-    public Task SaveAsync(Guid profileId, HiddenEntityRules rules, CancellationToken cancellationToken = default)
+    public Task SaveAsync(Guid profileId, EntityViewFilter filter, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(filter);
         return UpdateAsync(all =>
         {
-            if (rules.IsEmpty)
+            if (filter.IsDefault)
             {
                 all.Remove(profileId);
             }
             else
             {
-                all[profileId] = rules;
+                all[profileId] = filter;
             }
         }, cancellationToken);
     }
@@ -61,7 +63,7 @@ public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore,
     public Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default) =>
         UpdateAsync(all => all.Remove(profileId), cancellationToken);
 
-    private async Task UpdateAsync(Action<Dictionary<Guid, HiddenEntityRules>> change, CancellationToken cancellationToken)
+    private async Task UpdateAsync(Action<Dictionary<Guid, EntityViewFilter>> change, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -83,7 +85,7 @@ public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore,
         }
     }
 
-    private async Task<Dictionary<Guid, HiddenEntityRules>> ReadAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<Guid, EntityViewFilter>> ReadAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(FilePath))
         {
@@ -93,29 +95,29 @@ public sealed class JsonHiddenEntityStore(string filePath) : IHiddenEntityStore,
         try
         {
             await using var stream = File.OpenRead(FilePath);
-            return await JsonSerializer.DeserializeAsync<Dictionary<Guid, HiddenEntityRules>>(stream, Options, cancellationToken).ConfigureAwait(false) ?? [];
+            return await JsonSerializer.DeserializeAsync<Dictionary<Guid, EntityViewFilter>>(stream, Options, cancellationToken).ConfigureAwait(false) ?? [];
         }
         catch (JsonException)
         {
-            // A damaged file shouldn't stop the app; keep it aside and start again with nothing hidden.
+            // A damaged file shouldn't stop the app; keep it aside and start again with the default filter.
             File.Move(FilePath, FilePath + ".bad", overwrite: true);
             return [];
         }
     }
 }
 
-/// <summary>Rules held in memory, for tests and for when no store is configured.</summary>
-public sealed class InMemoryHiddenEntityStore : IHiddenEntityStore
+/// <summary>Filters held in memory, for tests and for when no store is configured.</summary>
+public sealed class InMemoryViewFilterStore : IViewFilterStore
 {
-    private readonly Dictionary<Guid, HiddenEntityRules> _all = [];
+    private readonly Dictionary<Guid, EntityViewFilter> _all = [];
 
-    public Task<HiddenEntityRules> LoadAsync(Guid profileId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(_all.GetValueOrDefault(profileId) ?? HiddenEntityRules.None);
+    public Task<EntityViewFilter> LoadAsync(Guid profileId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_all.GetValueOrDefault(profileId) ?? EntityViewFilter.Default);
 
-    public Task SaveAsync(Guid profileId, HiddenEntityRules rules, CancellationToken cancellationToken = default)
+    public Task SaveAsync(Guid profileId, EntityViewFilter filter, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(rules);
-        _all[profileId] = rules;
+        ArgumentNullException.ThrowIfNull(filter);
+        _all[profileId] = filter;
         return Task.CompletedTask;
     }
 

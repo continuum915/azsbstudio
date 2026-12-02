@@ -42,8 +42,7 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
         IEnumerable<EntityDescriptor> entities,
         Func<EntityPath, EntityRuntimeCounts?>? counts = null,
         Action<EntityPath>? navigate = null,
-        MassTransitTopology? massTransit = null,
-        Func<EntityPath, bool>? isShown = null)
+        MassTransitTopology? massTransit = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(entities);
@@ -51,19 +50,13 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
         var mt = massTransit ?? new MassTransitTopology(graph);
         IsMassTransit = mt.IsDetected;
 
-        // Hidden entities (see HiddenEntityRules) get no section, line or problem of their own. Links to them
-        // from shown entities stay, so a forward chain still reads end to end.
-        var shown = isShown ?? (_ => true);
-        Problems = [.. mt.Problems(graph, counts).Where(p => shown(p.Entity)).Select(p => new ProblemRow(Link(p.Entity), p.Message, p.Severity == ProblemSeverity.Error))];
+        Problems = [.. mt.Problems(graph, counts).Select(p => new ProblemRow(Link(p.Entity), p.Message, p.Severity == ProblemSeverity.Error))];
 
-        var everything = entities.ToList();
-        var all = everything.Where(e => shown(e.Path)).ToList();
-        HiddenCount = everything.Count(e => e.Path.Kind is EntityKind.Queue or EntityKind.Topic or EntityKind.Subscription) -
-            all.Count(e => e.Path.Kind is EntityKind.Queue or EntityKind.Topic or EntityKind.Subscription);
+        var all = entities.ToList();
         var sections = new List<MapSection>();
         foreach (var topic in all.Where(e => e.Path.Kind == EntityKind.Topic).OrderBy(e => e.Path.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var lines = graph.Routes(topic.Path.Name).Where(r => shown(r.Subscription)).Select(r => new MapLine(
+            var lines = graph.Routes(topic.Path.Name).Select(r => new MapLine(
                 Link(r.Subscription, r.Subscription.Name, note: mt.Consumer(r.Subscription) is not null ? "MassTransit consumer" : mt.TopicForwardOf(r.Subscription) is not null ? "MassTransit polymorphic publish" : string.Empty),
                 r.Rules.Count == 0 ? "no rules" : string.Join("  or  ", r.Rules.Select(rule => rule.Filter.Kind switch
                 {
@@ -134,15 +127,6 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
     public bool HasQueues => Queues.Count > 0;
 
     public int QuietQueueCount { get; }
-
-    /// <summary>Entities left off the map by the hide rules.</summary>
-    public int HiddenCount { get; }
-
-    public bool HasHidden => HiddenCount > 0;
-
-    public string HiddenText => HiddenCount == 1
-        ? "1 hidden entity isn't on the map."
-        : $"{HiddenCount:N0} hidden entities aren't on the map.";
 
     public string QuietQueuesText => QuietQueueCount == 0
         ? string.Empty

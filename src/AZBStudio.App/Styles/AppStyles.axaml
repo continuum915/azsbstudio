@@ -194,8 +194,8 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
-  <!-- Rows hidden by hide rules, shown while "Show hidden" is on -->
-  <Style Selector="StackPanel.userhidden">
+  <!-- Hidden rows (while "Show hidden" is on) and topics listed only for their subscriptions -->
+  <Style Selector="StackPanel.userhidden, StackPanel.context">
     <Setter Property="Opacity" Value="0.55" />
   </Style>
 
@@ -206,6 +206,20 @@
   <Style Selector="StackPanel.removed TextBlock.tname">
     <Setter Property="TextDecorations" Value="Strikethrough" />
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+
+  <!-- Filter pills above the sidebar list -->
+  <Style Selector="Button.pill">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="Button.pill:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
   </Style>
 
   <!-- Tree chevron -->

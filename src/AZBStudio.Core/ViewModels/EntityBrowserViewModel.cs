@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.Search;
 using AZBStudio.Core.Services;
-using AZBStudio.Core.Visibility;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -21,16 +21,34 @@ public enum BrowserFilter
 
 public sealed record FilterChip(BrowserFilter Filter, string Label);
 
+/// <summary>An active filter shown above the sidebar list; removing it undoes just that part of the filter.</summary>
+public sealed record FilterPill(string Key, string Text);
+
+public sealed record RoleModeChoice(RoleMode Mode, string Label);
+
 /// <summary>
 /// The sidebar: a flat, virtualized list of topics (expandable to subscriptions) then queues,
-/// built from the cached index, with search, filter chips and "Recently removed".
+/// built from the cached index, with search, the connection's <see cref="EntityViewFilter"/>, chips as shortcuts
+/// into it, and "Recently removed".
 /// </summary>
 public sealed partial class EntityBrowserViewModel : ViewModelBase
 {
+    private static readonly string[] FilterProperties =
+    [
+        nameof(ViewFilter), nameof(SelectedChip), nameof(Filter), nameof(IsRecentlyRemoved),
+        nameof(ShowTopics), nameof(ShowSubscriptions), nameof(ShowQueues),
+        nameof(EndpointsMode), nameof(ErrorsMode), nameof(SkippedMode),
+        nameof(ForwardingOnly), nameof(DeadLettersOnly), nameof(ShowHidden),
+        nameof(PatternsChanged), nameof(IsFiltered),
+    ];
+
     private readonly Dictionary<EntityPath, EntityRowViewModel> _rows = [];
     private readonly HashSet<string> _expandedTopics = new(StringComparer.Ordinal);
     private readonly EntityIndex _index = new();
-    private HiddenEntityFilter _hide = HiddenEntityFilter.None;
+    private EntityFilterEvaluator _eval = EntityFilterEvaluator.Default;
+    private bool _removedView;
+    private bool _searchIgnoresFilter;
+    private EntityPath? _pinned;
 
     public static IReadOnlyList<FilterChip> Chips { get; } =
     [
@@ -42,6 +60,13 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         new(BrowserFilter.RecentlyRemoved, "Recently removed"),
     ];
 
+    public static IReadOnlyList<RoleModeChoice> RoleModes { get; } =
+    [
+        new(RoleMode.Show, "Show"),
+        new(RoleMode.Hide, "Hide"),
+        new(RoleMode.Only, "Only"),
+    ];
+
     /// <summary>The rows the list shows, in order.</summary>
     public ObservableCollection<EntityRowViewModel> Rows { get; } = [];
 
@@ -51,59 +76,281 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     [ObservableProperty]
     public partial string SearchText { get; set; } = string.Empty;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRecentlyRemoved), nameof(SelectedChip))]
-    public partial BrowserFilter Filter { get; set; } = BrowserFilter.All;
-
-    /// <summary>The chip bound to the chip strip; setting it changes <see cref="Filter"/>.</summary>
-    public FilterChip SelectedChip
+    /// <summary>The chip matching the current filter, or null when the filter matches none of them.</summary>
+    public FilterChip? SelectedChip
     {
-        get => Chips.First(c => c.Filter == Filter);
-        set => Filter = value?.Filter ?? BrowserFilter.All;
+        get => _removedView ? Chips[^1] : Chips.FirstOrDefault(c => c.Filter != BrowserFilter.RecentlyRemoved && Preset(c.Filter, ViewFilter) == ViewFilter);
+        set
+        {
+            if (value is not null)
+            {
+                Filter = value.Filter;
+            }
+        }
     }
 
-    public bool IsRecentlyRemoved => Filter == BrowserFilter.RecentlyRemoved;
+    /// <summary>
+    /// Chips are shortcuts: each sets the filter's types and state (keeping roles, names and hidden entities).
+    /// "Recently removed" is a separate view.
+    /// </summary>
+    public BrowserFilter Filter
+    {
+        get => SelectedChip?.Filter ?? BrowserFilter.All;
+        set
+        {
+            if (value == BrowserFilter.RecentlyRemoved)
+            {
+                _removedView = true;
+                _pinned = null;
+                NotifyFilter();
+                Rebuild();
+            }
+            else
+            {
+                _removedView = false;
+                UpdateViewFilter(f => Preset(value, f));
+            }
+        }
+    }
+
+    public bool IsRecentlyRemoved => _removedView;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowingText))]
     public partial int EntityCount { get; set; }
 
     [ObservableProperty]
     public partial int RemovedCount { get; set; }
 
-    /// <summary>Entities the hide rules hide (live ones only).</summary>
+    /// <summary>Live entities the filter lets through.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HiddenSummary), nameof(HasHidden))]
+    [NotifyPropertyChangedFor(nameof(ShowingText))]
+    public partial int ShownCount { get; set; }
+
+    /// <summary>Live entities hidden one by one (or under a hidden topic).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowingText))]
     public partial int HiddenCount { get; set; }
 
-    public bool HasHidden => HiddenCount > 0;
+    public string ShowingText
+    {
+        get
+        {
+            var text = ShownCount == EntityCount ? $"{EntityCount:N0} entities" : $"Showing {ShownCount:N0} of {EntityCount:N0}";
+            return HiddenCount == 0 ? text : $"{text} · {HiddenCount:N0} hidden{(ShowHidden ? ", shown dimmed" : string.Empty)}";
+        }
+    }
 
-    /// <summary>Shows hidden entities again, dimmed and tagged "hidden", everywhere they'd normally appear.</summary>
+    /// <summary>Search matches the filter left out; a link offers to show them.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HiddenSummary))]
-    public partial bool ShowHidden { get; set; }
+    [NotifyPropertyChangedFor(nameof(HasFilteredOutMatches), nameof(FilteredOutMatchesText))]
+    public partial int FilteredOutMatches { get; set; }
 
-    public string HiddenSummary => HiddenCount switch
+    public bool HasFilteredOutMatches => FilteredOutMatches > 0;
+
+    public string FilteredOutMatchesText => FilteredOutMatches == 1
+        ? "1 more match filtered out. Show it"
+        : $"{FilteredOutMatches:N0} more matches filtered out. Show them";
+
+    // ---- The filter ----
+
+    public EntityViewFilter ViewFilter => _eval.Filter;
+
+    public EntityFilterEvaluator FilterEvaluator => _eval;
+
+    /// <summary>The filter differs from the default, so the panel's Reset has something to do.</summary>
+    public bool IsFiltered => !ViewFilter.IsDefault;
+
+    /// <summary>Raised when the user changes the filter (not when <see cref="SetViewFilter"/> loads one), so it can be saved.</summary>
+    public event EventHandler? ViewFilterChanged;
+
+    /// <summary>The active filters as removable pills.</summary>
+    public ObservableCollection<FilterPill> Pills { get; } = [];
+
+    public bool HasPills => Pills.Count > 0;
+
+    /// <summary>Entities hidden one by one, for the panel's list.</summary>
+    public ObservableCollection<string> HiddenPaths { get; } = [];
+
+    public bool HasHiddenPaths => HiddenPaths.Count > 0;
+
+    public bool ShowTopics
     {
-        0 => "Nothing hidden",
-        _ when ShowHidden => $"{HiddenCount:N0} hidden, shown dimmed",
-        var n => $"{n:N0} hidden",
-    };
+        get => ViewFilter.ShowTopics;
+        set => UpdateViewFilter(f => f with { ShowTopics = value });
+    }
 
-    /// <summary>The hide rules in force, and the patterns among them that didn't compile.</summary>
-    public HiddenEntityFilter Hide => _hide;
-
-    /// <summary>Whether an entity appears in lists right now: not hidden, or hidden but "Show hidden" is on.</summary>
-    public bool IsShown(EntityPath path) => ShowHidden || !_hide.IsHidden(path);
-
-    /// <summary>Replaces the hide rules and rebuilds the list.</summary>
-    public void SetHideRules(HiddenEntityRules rules)
+    public bool ShowSubscriptions
     {
-        _hide = new HiddenEntityFilter(rules);
-        ApplyHideRules();
+        get => ViewFilter.ShowSubscriptions;
+        set => UpdateViewFilter(f => f with { ShowSubscriptions = value });
+    }
+
+    public bool ShowQueues
+    {
+        get => ViewFilter.ShowQueues;
+        set => UpdateViewFilter(f => f with { ShowQueues = value });
+    }
+
+    public RoleModeChoice EndpointsMode
+    {
+        get => Choice(ViewFilter.Endpoints);
+        set => UpdateViewFilter(f => f with { Endpoints = value?.Mode ?? RoleMode.Show });
+    }
+
+    public RoleModeChoice ErrorsMode
+    {
+        get => Choice(ViewFilter.Errors);
+        set => UpdateViewFilter(f => f with { Errors = value?.Mode ?? RoleMode.Show });
+    }
+
+    public RoleModeChoice SkippedMode
+    {
+        get => Choice(ViewFilter.Skipped);
+        set => UpdateViewFilter(f => f with { Skipped = value?.Mode ?? RoleMode.Show });
+    }
+
+    public bool ForwardingOnly
+    {
+        get => ViewFilter.ForwardingOnly;
+        set => UpdateViewFilter(f => f with { ForwardingOnly = value });
+    }
+
+    public bool DeadLettersOnly
+    {
+        get => ViewFilter.DeadLettersOnly;
+        set => UpdateViewFilter(f => f with { DeadLettersOnly = value });
+    }
+
+    /// <summary>Shows hidden entities again, dimmed and tagged "hidden".</summary>
+    public bool ShowHidden
+    {
+        get => ViewFilter.ShowHidden;
+        set => UpdateViewFilter(f => f with { ShowHidden = value });
+    }
+
+    /// <summary>The panel's include box, one pattern per line. Applied with <see cref="ApplyPatternsCommand"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PatternsChanged))]
+    public partial string IncludeText { get; set; } = string.Empty;
+
+    /// <summary>The panel's exclude box, one pattern per line.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PatternsChanged))]
+    public partial string ExcludeText { get; set; } = string.Empty;
+
+    public bool PatternsChanged =>
+        !EntityViewFilter.ParsePatterns(IncludeText).SequenceEqual(ViewFilter.Include, StringComparer.Ordinal) ||
+        !EntityViewFilter.ParsePatterns(ExcludeText).SequenceEqual(ViewFilter.Exclude, StringComparer.Ordinal);
+
+    /// <summary>Patterns that match nothing because they aren't valid regular expressions.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPatternProblem))]
+    public partial string? PatternProblem { get; set; }
+
+    public bool HasPatternProblem => PatternProblem is not null;
+
+    /// <summary>Whether an entity is listed on live counts: hidden ones and filtered-out ones aren't (dead letters aside, which the dashboard sorts by itself).</summary>
+    public bool IsShownForCounts(EntityPath path)
+    {
+        var row = _rows.GetValueOrDefault(path);
+        return (ShowHidden || _eval.HiddenReason(path) is null) && _eval.Passes(path, row?.Settings, hasDeadLetters: null);
+    }
+
+    /// <summary>Replaces the filter without raising <see cref="ViewFilterChanged"/>, e.g. when a connection's saved filter loads.</summary>
+    public void SetViewFilter(EntityViewFilter filter)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        _eval = new EntityFilterEvaluator(filter);
+        _pinned = null;
+        IncludeText = string.Join(Environment.NewLine, filter.Include);
+        ExcludeText = string.Join(Environment.NewLine, filter.Exclude);
+        PatternProblem = _eval.InvalidPatterns.Count == 0
+            ? null
+            : $"Not valid, so matching nothing: {string.Join(", ", _eval.InvalidPatterns)}";
+        HiddenPaths.Clear();
+        foreach (var path in filter.Hidden.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            HiddenPaths.Add(path);
+        }
+
+        OnPropertyChanged(nameof(HasHiddenPaths));
+        ApplyHidden();
+        RefreshPills();
+        NotifyFilter();
         Rebuild();
     }
 
-    partial void OnShowHiddenChanged(bool value) => Rebuild();
+    /// <summary>Changes the filter, rebuilds the list and raises <see cref="ViewFilterChanged"/>.</summary>
+    public void UpdateViewFilter(Func<EntityViewFilter, EntityViewFilter> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        var next = change(ViewFilter);
+        if (next == ViewFilter)
+        {
+            NotifyFilter();
+            return;
+        }
+
+        SetViewFilter(next);
+        ViewFilterChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private void ApplyPatterns() => UpdateViewFilter(f => f with
+    {
+        Include = EntityViewFilter.ParsePatterns(IncludeText),
+        Exclude = EntityViewFilter.ParsePatterns(ExcludeText),
+    });
+
+    [RelayCommand]
+    private void ResetFilter()
+    {
+        _removedView = false;
+        UpdateViewFilter(_ => EntityViewFilter.Default);
+    }
+
+    [RelayCommand]
+    private void UnhidePath(string? path)
+    {
+        if (path is not null)
+        {
+            UpdateViewFilter(f => f with { Hidden = [.. f.Hidden.Where(p => p != path)] });
+        }
+    }
+
+    [RelayCommand]
+    private void RemovePill(FilterPill? pill)
+    {
+        if (pill is null)
+        {
+            return;
+        }
+
+        UpdateViewFilter(f => pill.Key switch
+        {
+            "type" => f with { ShowTopics = true, ShowSubscriptions = true, ShowQueues = true },
+            "role:endpoint" => f with { Endpoints = RoleMode.Show },
+            "role:error" => f with { Errors = RoleMode.Show },
+            "role:skipped" => f with { Skipped = RoleMode.Show },
+            "forwarding" => f with { ForwardingOnly = false },
+            "deadletters" => f with { DeadLettersOnly = false },
+            "include" => f with { Include = [] },
+            "exclude" => f with { Exclude = [] },
+            "showhidden" => f with { ShowHidden = false },
+            _ => f,
+        });
+    }
+
+    /// <summary>Lists the search matches the filter left out, until the search changes.</summary>
+    [RelayCommand]
+    private void ShowFilteredMatches()
+    {
+        _searchIgnoresFilter = true;
+        Rebuild();
+    }
+
+    // ---- Rows ----
 
     /// <summary>Raised after rows are rebuilt, so the counts loader can drop rows that went away.</summary>
     public event EventHandler? RowsRebuilt;
@@ -118,9 +365,11 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     /// <summary>Topic names that were expanded, so they can be restored next session.</summary>
     public IReadOnlyCollection<string> ExpandedTopics => _expandedTopics;
 
-    partial void OnSearchTextChanged(string value) => Rebuild();
-
-    partial void OnFilterChanged(BrowserFilter value) => Rebuild();
+    partial void OnSearchTextChanged(string value)
+    {
+        _searchIgnoresFilter = false;
+        Rebuild();
+    }
 
     [RelayCommand]
     private void SetFilter(FilterChip? chip)
@@ -182,7 +431,14 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             _rows.Remove(gone);
         }
 
-        ApplyHideRules();
+        var subsByTopic = _rows.Values
+            .Where(r => r.IsSubscription && !r.Entity.Hidden && !r.IsRemoved)
+            .GroupBy(r => r.Path.Topic!)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var topic in _rows.Values.Where(r => r.IsTopic))
+        {
+            topic.SubscriptionCount = subsByTopic.GetValueOrDefault(topic.Name);
+        }
 
         _index.Replace(_rows.Values
             .Where(r => !r.Entity.Hidden)
@@ -190,13 +446,14 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
         EntityCount = _rows.Values.Count(r => !r.IsRemoved);
         RemovedCount = _rows.Values.Count(r => r.IsRemoved);
+        ApplyHidden();
         Rebuild();
         EntitiesLoaded?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Selects an entity from elsewhere (a routing link): expands its topic and, if search or a chip
-    /// hides it, clears them. Returns false when the entity isn't known.
+    /// Selects an entity from elsewhere (a routing link): expands its topic and, if the filter leaves it out, lists it
+    /// anyway tagged "filtered out" without changing the filter. Returns false when the entity isn't known.
     /// </summary>
     public bool Reveal(EntityPath path)
     {
@@ -210,17 +467,17 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             _expandedTopics.Add(path.Topic!);
         }
 
-        if (row.IsUserHidden && !ShowHidden)
+        if (row.IsRemoved != _removedView)
         {
-            // Following a link to a hidden entity shows hidden entities rather than going nowhere.
-            ShowHidden = true;
+            _removedView = row.IsRemoved;
+            NotifyFilter();
         }
 
+        _pinned = path;
         Rebuild();
         if (!Rows.Contains(row))
         {
             SearchText = string.Empty;
-            Filter = row.IsRemoved ? BrowserFilter.RecentlyRemoved : BrowserFilter.All;
             Rebuild();
         }
 
@@ -238,7 +495,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
     /// <summary>Removed rows currently shown greyed out; the next sync hides them.</summary>
     public IReadOnlyList<EntityPath> ShownRemovedPaths() =>
-        Rows.Where(r => r.IsRemoved && !r.Entity.Hidden && Filter != BrowserFilter.RecentlyRemoved).Select(r => r.Path).ToList();
+        Rows.Where(r => r.IsRemoved && !r.Entity.Hidden && !_removedView).Select(r => r.Path).ToList();
 
     private void Rebuild()
     {
@@ -251,50 +508,80 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             Rows.Add(row);
         }
 
+        ShownCount = _rows.Values.Count(r => !r.IsRemoved && Passes(r));
         SelectedRow = selected is { } p && _rows.TryGetValue(p, out var keep) && next.Contains(keep) ? keep : null;
         RowsRebuilt?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Passes the filter, counting hidden entities as out unless "Show hidden" is on.</summary>
+    private bool Passes(EntityRowViewModel row) =>
+        (ShowHidden || !row.IsUserHidden) && _eval.Passes(row.Path, row.Settings, row.HasDeadLetters);
+
+    private bool Listed(EntityRowViewModel row)
+    {
+        var passes = Passes(row);
+        row.FilterNote = !passes && row.Path == _pinned ? "filtered out" : null;
+        return passes || row.Path == _pinned;
+    }
+
     private List<EntityRowViewModel> BuildRows()
     {
-        var shown = ShowHidden ? _rows.Values : _rows.Values.Where(r => !r.IsUserHidden);
-        var visible = shown.Where(r => !r.Entity.Hidden);
-
-        if (Filter == BrowserFilter.RecentlyRemoved)
+        var filteredOut = 0;
+        try
         {
-            return Flat(shown
-                .Where(r => r.IsRemoved && MatchesSearch(r))
-                .OrderByDescending(r => r.RemovedAt));
-        }
-
-        if (!string.IsNullOrWhiteSpace(SearchText))
-        {
-            var hits = _index.SearchHits(SearchText);
-            var result = new List<EntityRowViewModel>();
-            foreach (var hit in hits)
+            if (_removedView)
             {
-                if (_rows.TryGetValue(hit.Path, out var row) && PassesChip(row) && (ShowHidden || !row.IsUserHidden))
-                {
-                    row.MatchHint = hit.Hint;
-                    result.Add(row);
-                }
+                return Flat(_rows.Values
+                    .Where(r => r.IsRemoved && MatchesSearch(r))
+                    .OrderByDescending(r => r.RemovedAt));
             }
 
-            return Flat(result, keepHints: true);
-        }
+            if (!string.IsNullOrWhiteSpace(SearchText))
+            {
+                var hits = _index.SearchHits(SearchText);
+                var result = new List<EntityRowViewModel>();
+                foreach (var hit in hits)
+                {
+                    if (!_rows.TryGetValue(hit.Path, out var row))
+                    {
+                        continue;
+                    }
 
-        if (Filter is BrowserFilter.Forwarding or BrowserFilter.DeadLetters)
-        {
-            return Flat(visible.Where(PassesChip).OrderBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase));
-        }
+                    if (Listed(row) || _searchIgnoresFilter)
+                    {
+                        row.MatchHint = hit.Hint;
+                        result.Add(row);
+                    }
+                    else
+                    {
+                        filteredOut++;
+                    }
+                }
 
-        // Tree: topics (with expanded subscriptions), then queues.
-        var list = new List<EntityRowViewModel>();
-        if (Filter != BrowserFilter.Queues)
-        {
-            var subs = visible.Where(r => r.IsSubscription).ToLookup(r => r.Path.Topic!, StringComparer.Ordinal);
+                return Flat(result, keepHints: true);
+            }
+
+            var visible = _rows.Values.Where(r => !r.Entity.Hidden).ToList();
+
+            if (ViewFilter.HasStateFilter)
+            {
+                return Flat(visible.Where(Listed).OrderBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase));
+            }
+
+            // Tree: topics (with expanded subscriptions), then queues. A topic that is filtered out but has
+            // subscriptions that aren't is still listed, greyed, so they have somewhere to sit.
+            var list = new List<EntityRowViewModel>();
+            var subs = visible.Where(r => r.IsSubscription && Listed(r)).ToLookup(r => r.Path.Topic!, StringComparer.Ordinal);
             foreach (var topic in visible.Where(r => r.IsTopic).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
+                var listed = Listed(topic);
+                var hidden = topic.IsUserHidden && !ShowHidden && topic.Path != _pinned;
+                if (!listed && (hidden || !subs[topic.Name].Any()))
+                {
+                    continue;
+                }
+
+                topic.IsContext = !listed;
                 topic.IsExpanded = _expandedTopics.Contains(topic.Name);
                 topic.ShowFullPath = false;
                 topic.MatchHint = null;
@@ -303,33 +590,36 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                 {
                     foreach (var sub in subs[topic.Name].OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
                     {
+                        sub.IsContext = false;
                         sub.ShowFullPath = false;
                         sub.MatchHint = null;
                         list.Add(sub);
                     }
                 }
             }
-        }
 
-        if (Filter != BrowserFilter.Topics)
-        {
-            foreach (var queue in visible.Where(r => r.IsQueue).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var queue in visible.Where(r => r.IsQueue && Listed(r)).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
+                queue.IsContext = false;
                 queue.ShowFullPath = false;
                 queue.MatchHint = null;
                 list.Add(queue);
             }
-        }
 
-        return list;
+            return list;
+        }
+        finally
+        {
+            FilteredOutMatches = filteredOut;
+        }
     }
 
-    private void ApplyHideRules()
+    private void ApplyHidden()
     {
         var hidden = 0;
         foreach (var row in _rows.Values)
         {
-            row.HiddenReason = _hide.Reason(row.Path);
+            row.HiddenReason = _eval.HiddenReason(row.Path);
             if (row.IsUserHidden && !row.IsRemoved)
             {
                 hidden++;
@@ -337,26 +627,87 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         }
 
         HiddenCount = hidden;
-
-        // A topic's "n subs" counts the subscriptions the list would show under it.
-        var subsByTopic = _rows.Values
-            .Where(r => r.IsSubscription && !r.Entity.Hidden && !r.IsRemoved && !r.IsUserHidden)
-            .GroupBy(r => r.Path.Topic!)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        foreach (var topic in _rows.Values.Where(r => r.IsTopic))
-        {
-            topic.SubscriptionCount = subsByTopic.GetValueOrDefault(topic.Name);
-        }
     }
 
-    private bool PassesChip(EntityRowViewModel row) => Filter switch
+    private void RefreshPills()
     {
-        BrowserFilter.Topics => row.IsTopic || row.IsSubscription,
-        BrowserFilter.Queues => row.IsQueue,
-        BrowserFilter.Forwarding => row.Settings is ReceivableSettings { ForwardTo: not null } or ReceivableSettings { ForwardDeadLetteredMessagesTo: not null },
-        BrowserFilter.DeadLetters => row.HasDeadLetters,
-        _ => true,
-    };
+        var f = ViewFilter;
+        Pills.Clear();
+        if (!(f.ShowTopics && f.ShowSubscriptions && f.ShowQueues))
+        {
+            var types = new[] { (f.ShowTopics, "topics"), (f.ShowSubscriptions, "subscriptions"), (f.ShowQueues, "queues") }
+                .Where(t => t.Item1).Select(t => t.Item2).ToList();
+            Pills.Add(new FilterPill("type", types.Count == 0 ? "No types" : "Only " + string.Join(", ", types)));
+        }
+
+        foreach (var (role, key, label) in new[] { (QueueRole.Endpoint, "role:endpoint", "Endpoint queues"), (QueueRole.Error, "role:error", "Error queues"), (QueueRole.Skipped, "role:skipped", "Skipped queues") })
+        {
+            switch (f.ModeOf(role))
+            {
+                case RoleMode.Hide:
+                    Pills.Add(new FilterPill(key, $"{label}: hidden"));
+                    break;
+                case RoleMode.Only:
+                    Pills.Add(new FilterPill(key, $"{label} only"));
+                    break;
+            }
+        }
+
+        if (f.ForwardingOnly)
+        {
+            Pills.Add(new FilterPill("forwarding", "Forwarding"));
+        }
+
+        if (f.DeadLettersOnly)
+        {
+            Pills.Add(new FilterPill("deadletters", "Has dead-letters"));
+        }
+
+        if (f.Include.Count > 0)
+        {
+            Pills.Add(new FilterPill("include", "Name: " + string.Join(", ", f.Include)));
+        }
+
+        if (f.Exclude.Count > 0)
+        {
+            Pills.Add(new FilterPill("exclude", "Name: −" + string.Join(", −", f.Exclude)));
+        }
+
+        if (f.ShowHidden)
+        {
+            Pills.Add(new FilterPill("showhidden", "Showing hidden"));
+        }
+
+        OnPropertyChanged(nameof(HasPills));
+    }
+
+    private void NotifyFilter()
+    {
+        foreach (var name in FilterProperties)
+        {
+            OnPropertyChanged(name);
+        }
+
+        OnPropertyChanged(nameof(ShowingText));
+    }
+
+    private static RoleModeChoice Choice(RoleMode mode) => RoleModes.First(c => c.Mode == mode);
+
+    /// <summary>What a chip sets: the filter's types and state, keeping roles, names and hidden entities.</summary>
+    private static EntityViewFilter Preset(BrowserFilter chip, EntityViewFilter f)
+    {
+        var types = chip switch
+        {
+            BrowserFilter.Topics => f with { ShowTopics = true, ShowSubscriptions = true, ShowQueues = false },
+            BrowserFilter.Queues => f with { ShowTopics = false, ShowSubscriptions = false, ShowQueues = true },
+            _ => f with { ShowTopics = true, ShowSubscriptions = true, ShowQueues = true },
+        };
+        return types with
+        {
+            ForwardingOnly = chip == BrowserFilter.Forwarding,
+            DeadLettersOnly = chip == BrowserFilter.DeadLetters,
+        };
+    }
 
     private bool MatchesSearch(EntityRowViewModel row) =>
         string.IsNullOrWhiteSpace(SearchText) || row.FullPath.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -367,6 +718,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         foreach (var row in list)
         {
             row.ShowFullPath = true;
+            row.IsContext = false;
             if (!keepHints)
             {
                 row.MatchHint = null;

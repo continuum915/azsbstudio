@@ -15,8 +15,8 @@ internal static class AppPaths
     /// <summary>Messages scheduled from AZBStudio, so a topic's can be listed and cancelled later.</summary>
     public static string ScheduledFile => Path.Combine(DataDirectory, "scheduled.json");
 
-    /// <summary>Each profile's hide rules: queues, topics and patterns left out of lists.</summary>
-    public static string HiddenEntitiesFile => Path.Combine(DataDirectory, "hidden-entities.json");
+    /// <summary>Each profile's sidebar filter: types, queue roles, name patterns and hidden entities.</summary>
+    public static string ViewFiltersFile => Path.Combine(DataDirectory, "view-filters.json");
 
     /// <summary>Window layout preferences, such as the sidebar width.</summary>
     public static string UiSettingsFile => Path.Combine(DataDirectory, "ui-settings.json");

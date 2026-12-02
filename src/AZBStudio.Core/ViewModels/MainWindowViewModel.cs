@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
@@ -8,7 +9,6 @@ using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
-using AZBStudio.Core.Visibility;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -28,7 +28,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly EntitySyncService _sync;
     private readonly ISendTemplateStore? _templates;
     private readonly IScheduledLog? _scheduledLog;
-    private readonly IHiddenEntityStore _hiddenEntities;
+    private readonly IViewFilterStore _viewFilters;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -44,9 +44,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEmulatorControl? emulator = null,
         ISendTemplateStore? templates = null,
         IScheduledLog? scheduledLog = null,
-        IHiddenEntityStore? hiddenEntities = null)
+        IViewFilterStore? viewFilters = null)
     {
-        _hiddenEntities = hiddenEntities ?? new InMemoryHiddenEntityStore();
+        _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
+        Browser.ViewFilterChanged += (_, _) => _ = OnViewFilterChangedAsync();
         _templates = templates;
         _scheduledLog = scheduledLog;
         _profileStore = profileStore;
@@ -68,10 +69,6 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             else if (e.PropertyName is nameof(EntityBrowserViewModel.EntityCount) or nameof(EntityBrowserViewModel.RemovedCount))
             {
                 OnPropertyChanged(nameof(StatusEntityText));
-            }
-            else if (e.PropertyName == nameof(EntityBrowserViewModel.ShowHidden))
-            {
-                RefreshHiddenViews();
             }
         };
     }
@@ -137,7 +134,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         RoutingMap = null;
         Browser.SelectedRow = null;
-        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled, isShown: Browser.IsShown);
+        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled, isShown: Browser.IsShownForCounts);
     }
 
     [RelayCommand]
@@ -169,7 +166,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         Dashboard = null;
         Browser.SelectedRow = null;
-        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology, Browser.IsShown);
+        RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         RoutingProblemCount = RoutingMap.Problems.Count;
     }
 
@@ -220,10 +217,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             row.ProblemText = byEntity.GetValueOrDefault(row.Path);
         }
 
-        RoutingProblemCount = problems.Count(p => Browser.IsShown(p.Entity));
+        RoutingProblemCount = problems.Count;
         if (RoutingMap is not null)
         {
-            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology, Browser.IsShown);
+            RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         }
     }
 
@@ -423,7 +420,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await _scheduledLog.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
         }
 
-        await _hiddenEntities.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+        await _viewFilters.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
 
         if (ReferenceEquals(ActiveProfile, profile))
         {
@@ -477,7 +474,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var profile = ActiveProfile.Profile;
         try
         {
-            await LoadHideRulesAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            await LoadViewFilterAsync(profile.Id, cancellationToken).ConfigureAwait(true);
 
             // Show the last-known entity list at once; the sync below reconciles it.
             var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);
@@ -538,8 +535,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsFromCache = false;
         Detail = null;
         Browser.Load([]);
-        Browser.ShowHidden = false;
-        ShowHideRules(HiddenEntityRules.None);
+        Browser.SetViewFilter(EntityViewFilter.Default);
     }
 
     /// <summary>Reconnects to the active profile after a failure.</summary>
