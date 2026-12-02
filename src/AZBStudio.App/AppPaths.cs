@@ -15,6 +15,9 @@ internal static class AppPaths
     /// <summary>Messages scheduled from AZBStudio, so a topic's can be listed and cancelled later.</summary>
     public static string ScheduledFile => Path.Combine(DataDirectory, "scheduled.json");
 
+    /// <summary>Window layout preferences, such as the sidebar width.</summary>
+    public static string UiSettingsFile => Path.Combine(DataDirectory, "ui-settings.json");
+
     /// <summary>One SQLite entity cache per profile.</summary>
     public static string EntityCacheFile(Guid profileId) => Path.Combine(DataDirectory, "cache", $"{profileId:N}.db");
 }

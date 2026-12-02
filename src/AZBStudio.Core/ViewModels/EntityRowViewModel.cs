@@ -22,7 +22,7 @@ public sealed partial class EntityRowViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Settings), nameof(FilterTag), nameof(HasFilterTag), nameof(ForwardTarget), nameof(HasForward),
-        nameof(IsRemoved), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText))]
+        nameof(IsRemoved), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
     public partial CachedEntity Entity { get; set; }
 
     public EntityPath Path => Entity.Path;
@@ -75,6 +75,15 @@ public sealed partial class EntityRowViewModel : ViewModelBase
 
     public string ChevronGlyph => IsExpanded ? "▾" : "▸";
 
+    /// <summary>
+    /// This row when it is a topic, otherwise null. The sidebar builds the expand button only for rows
+    /// where this is set, so other rows stay cheap to create while scrolling.
+    /// </summary>
+    public EntityRowViewModel? IfTopic => IsTopic ? this : null;
+
+    /// <summary>This row when it has been removed, otherwise null. Used like <see cref="IfTopic"/> for the Recreate row.</summary>
+    public EntityRowViewModel? IfRemoved => IsRemoved ? this : null;
+
     /// <summary>Number of subscriptions, shown on topics.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SubscriptionCountText))]
@@ -114,7 +123,49 @@ public sealed partial class EntityRowViewModel : ViewModelBase
 
     /// <summary>Briefly highlighted after a sync adds it.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Tags), nameof(IfTagged))]
     public partial bool IsNew { get; set; }
+
+    /// <summary>This row when it has any <see cref="Tags"/>, otherwise null. Used like <see cref="IfTopic"/>.</summary>
+    public EntityRowViewModel? IfTagged => HasFilterTag || HasForward || IsNew || IsRemoved ? this : null;
+
+    /// <summary>
+    /// The small tags shown after the name (filter, forward, new, deleted). Most rows have none, so the
+    /// sidebar only builds tag controls for rows that need them, which keeps scrolling long lists fast.
+    /// </summary>
+    public IReadOnlyList<EntityRowTag> Tags
+    {
+        get
+        {
+            if (IfTagged is null)
+            {
+                return [];
+            }
+
+            var tags = new List<EntityRowTag>(2);
+            if (FilterTag is { } filter)
+            {
+                tags.Add(new FilterRowTag(filter));
+            }
+
+            if (HasForward)
+            {
+                tags.Add(new ForwardRowTag(ForwardTag));
+            }
+
+            if (IsNew)
+            {
+                tags.Add(new NewRowTag());
+            }
+
+            if (IsRemoved)
+            {
+                tags.Add(new RemovedRowTag());
+            }
+
+            return tags;
+        }
+    }
 
     /// <summary>Why this row matched a search when the match wasn't on its name.</summary>
     [ObservableProperty]

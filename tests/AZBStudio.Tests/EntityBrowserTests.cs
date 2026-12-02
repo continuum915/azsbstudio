@@ -60,6 +60,40 @@ public class EntityBrowserTests
     }
 
     [Fact]
+    public void Rows_build_tags_and_optional_parts_only_when_needed()
+    {
+        var browser = Build();
+        browser.ToggleExpandCommand.Execute(browser.Rows[0]);
+
+        var eu = browser.Rows.Single(r => r.Name == "eu-warehouse");
+        Assert.Collection(
+            eu.Tags,
+            t => Assert.Equal(new FilterRowTag("SQL"), t),
+            t => Assert.Equal(new ForwardRowTag("→ warehouse-eu"), t));
+        Assert.Same(eu, eu.IfTagged);
+        Assert.Null(eu.IfTopic);
+        Assert.Null(eu.IfRemoved);
+
+        var shipping = new EntityRowViewModel(Cached(EntityPath.Queue("shipping"), new QueueSettings()));
+        Assert.Empty(shipping.Tags);
+        Assert.Null(shipping.IfTagged);
+
+        var changed = new List<string?>();
+        shipping.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        shipping.IsNew = true;
+        Assert.Contains(nameof(EntityRowViewModel.Tags), changed);
+        Assert.Contains(nameof(EntityRowViewModel.IfTagged), changed);
+        Assert.IsType<NewRowTag>(Assert.Single(shipping.Tags));
+
+        var orders = browser.Rows.Single(r => r.Name == "orders");
+        Assert.Same(orders, orders.IfTopic);
+
+        var legacy = new EntityRowViewModel(Cached(EntityPath.Queue("legacy"), new QueueSettings(), removed: T0));
+        Assert.Same(legacy, legacy.IfRemoved);
+        Assert.IsType<RemovedRowTag>(Assert.Single(legacy.Tags));
+    }
+
+    [Fact]
     public void Search_finds_rule_expressions_and_forward_targets_with_a_hint()
     {
         var browser = Build();

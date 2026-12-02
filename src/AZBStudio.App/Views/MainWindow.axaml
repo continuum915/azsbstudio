@@ -165,7 +165,12 @@
       </StackPanel>
     </Border>
 
-    <Grid ColumnDefinitions="330,*">
+    <Grid x:Name="MainGrid">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="330" MinWidth="220" MaxWidth="900" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" MinWidth="400" />
+      </Grid.ColumnDefinitions>
       <!-- Sidebar -->
       <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
         <DockPanel>
@@ -203,41 +208,77 @@
               </StackPanel>
             </Grid>
           </Border>
-          <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}">
+          <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:EntityRowViewModel">
                 <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}">
-                  <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Height="28" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
-                    <Panel Grid.Column="0" Width="22">
-                      <Button Classes="chev" Content="{Binding ChevronGlyph}" IsVisible="{Binding IsTopic}"
-                              Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.ToggleExpandCommand}"
-                              CommandParameter="{Binding}" ToolTip.Tip="Show subscriptions" />
-                    </Panel>
+                  <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" Height="28" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
+                    <!-- Row parts that only some rows need are built only for those rows (null content builds nothing),
+                         because the list rebuilds a row's controls each time it scrolls into view. -->
+                    <ContentPresenter Grid.Column="0" Width="22" Content="{Binding IfTopic}">
+                      <ContentPresenter.ContentTemplate>
+                        <DataTemplate x:DataType="vm:EntityRowViewModel">
+                          <Button Classes="chev" Content="{Binding ChevronGlyph}"
+                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.ToggleExpandCommand}"
+                                  CommandParameter="{Binding}" ToolTip.Tip="Show subscriptions" />
+                        </DataTemplate>
+                      </ContentPresenter.ContentTemplate>
+                    </ContentPresenter>
                     <Border Grid.Column="1" Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}"
                             Classes.k-sub="{Binding IsSubscription}" Classes.k-rule="{Binding IsRule}" VerticalAlignment="Center" Margin="0,0,6,0">
                       <TextBlock Text="{Binding KindLetter}" />
                     </Border>
-                    <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="6,0,0,0">
-                      <Border Classes="tag rule" IsVisible="{Binding HasFilterTag}"><TextBlock Text="{Binding FilterTag}" /></Border>
-                      <Border Classes="tag fwd" IsVisible="{Binding HasForward}" MaxWidth="120" ToolTip.Tip="{Binding ForwardTag}">
-                        <TextBlock Text="{Binding ForwardTag}" TextTrimming="CharacterEllipsis" />
-                      </Border>
-                      <Border Classes="tag new" IsVisible="{Binding IsNew}"><TextBlock Text="new" /></Border>
-                      <Border Classes="tag del" IsVisible="{Binding IsRemoved}"><TextBlock Text="deleted" /></Border>
-                      <TextBlock Classes="warn-glyph" Text="⚠" IsVisible="{Binding HasProblem}" ToolTip.Tip="{Binding ProblemText}" />
+                    <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" ToolTip.Tip="{Binding DisplayName}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                      <ContentPresenter Content="{Binding IfTagged}" VerticalAlignment="Center">
+                        <ContentPresenter.ContentTemplate>
+                          <DataTemplate x:DataType="vm:EntityRowViewModel">
+                            <ItemsControl ItemsSource="{Binding Tags}">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                  <StackPanel Orientation="Horizontal" Spacing="4" />
+                                </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.DataTemplates>
+                                <DataTemplate DataType="vm:FilterRowTag">
+                                  <Border Classes="tag rule"><TextBlock Text="{Binding Text}" /></Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="vm:ForwardRowTag">
+                                  <Border Classes="tag fwd" MaxWidth="120" ToolTip.Tip="{Binding Text}">
+                                    <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+                                  </Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="vm:NewRowTag">
+                                  <Border Classes="tag new"><TextBlock Text="{Binding Text}" /></Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="vm:RemovedRowTag">
+                                  <Border Classes="tag del"><TextBlock Text="{Binding Text}" /></Border>
+                                </DataTemplate>
+                              </ItemsControl.DataTemplates>
+                            </ItemsControl>
+                          </DataTemplate>
+                        </ContentPresenter.ContentTemplate>
+                      </ContentPresenter>
+                      <TextBlock Classes="warn-glyph" Text="⚠" Margin="4,0,0,0" IsVisible="{Binding HasProblem}" ToolTip.Tip="{Binding ProblemText}" />
                     </StackPanel>
                     <TextBlock Grid.Column="4" Text="{Binding ActiveCountText}" Classes="cnt" Margin="8,0,0,0" ToolTip.Tip="Active messages" />
                     <TextBlock Grid.Column="5" Text="{Binding DeadLetterCountText}" Classes="cnt bad" Margin="6,0,2,0" ToolTip.Tip="Dead-lettered messages" />
                   </Grid>
                   <TextBlock Text="{Binding MatchHint}" IsVisible="{Binding HasMatchHint}" Classes="muted small" Margin="51,-4,0,4" TextTrimming="CharacterEllipsis" />
-                  <Grid ColumnDefinitions="*,Auto" Margin="51,-2,0,4"
-                        IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.IsRecentlyRemoved}">
-                    <TextBlock Text="{Binding RemovedText}" Classes="muted small" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="btn sm" Content="Recreate"
-                            Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RecreateCommand}" CommandParameter="{Binding}"
-                            ToolTip.Tip="Create it again with its last-known settings (messages are gone)" />
-                  </Grid>
+                  <ContentPresenter Content="{Binding IfRemoved}">
+                    <ContentPresenter.ContentTemplate>
+                      <DataTemplate x:DataType="vm:EntityRowViewModel">
+                        <Grid ColumnDefinitions="*,Auto" Margin="51,-2,0,4"
+                              IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.IsRecentlyRemoved}">
+                          <TextBlock Text="{Binding RemovedText}" Classes="muted small" VerticalAlignment="Center" />
+                          <Button Grid.Column="1" Classes="btn sm" Content="Recreate"
+                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RecreateCommand}" CommandParameter="{Binding}"
+                                  ToolTip.Tip="Create it again with its last-known settings (messages are gone)" />
+                        </Grid>
+                      </DataTemplate>
+                    </ContentPresenter.ContentTemplate>
+                  </ContentPresenter>
                 </StackPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
@@ -245,8 +286,12 @@
         </DockPanel>
       </Border>
 
+      <!-- Drag the sidebar's right edge to resize it. The width is remembered between runs. -->
+      <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" Classes="sidebar"
+                    ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ToolTip.Tip="Drag to resize the sidebar" />
+
       <!-- Main pane -->
-      <Panel Grid.Column="1">
+      <Panel Grid.Column="2">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding ShowEmptyState}">
           <TextBlock Text="Pick an entity" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
           <TextBlock Text="Choose a topic or queue in the sidebar, or press Ctrl+K to search names, rules and forward targets." Classes="muted" HorizontalAlignment="Center" />

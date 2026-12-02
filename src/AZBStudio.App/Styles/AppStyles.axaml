@@ -27,6 +27,28 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
+  <!-- Scrollbars: keep them full width and clickable at all times.
+       Fluent collapses them to a thin line until hovered (with a short show delay),
+       which makes them hard to grab. -->
+  <Style Selector="ScrollViewer">
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+  <Style Selector="ScrollBar">
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+
+  <!-- Sidebar resize handle: a 5px grab area between the sidebar and the main pane that shows the accent colour while hovered or dragged. -->
+  <Style Selector="GridSplitter.sidebar">
+    <Setter Property="Width" Value="5" />
+    <Setter Property="MinWidth" Value="5" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="SizeWestEast" />
+  </Style>
+  <Style Selector="GridSplitter.sidebar:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+
   <!-- Buttons -->
   <Style Selector="Button.btn">
     <Setter Property="MinHeight" Value="32" />

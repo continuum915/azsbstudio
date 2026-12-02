@@ -10,6 +10,7 @@ public partial class MainWindow : Window
 {
     private readonly IProfileStore? _profiles;
     private readonly ISecretStore? _secrets;
+    private UiSettings _uiSettings = new();
 
     // Parameterless constructor for the XAML designer.
     public MainWindow()
@@ -47,6 +48,14 @@ public partial class MainWindow : Window
             }
         };
 
+        // Restore the sidebar width the user last dragged it to.
+        _uiSettings = UiSettings.Load(AppPaths.UiSettingsFile);
+        if (_uiSettings.SidebarWidth is double width && double.IsFinite(width))
+        {
+            var sidebar = MainGrid.ColumnDefinitions[0];
+            sidebar.Width = new GridLength(Math.Clamp(width, sidebar.MinWidth, sidebar.MaxWidth));
+        }
+
         Activated += (_, _) => viewModel.IsWindowActive = true;
         Deactivated += (_, _) => viewModel.IsWindowActive = false;
     }
@@ -70,6 +79,16 @@ public partial class MainWindow : Window
             vm.ErrorText = $"Could not load profiles: {ex.Message}";
         }
 #pragma warning restore CA1031
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!e.Cancel && _profiles is not null)
+        {
+            _uiSettings.SidebarWidth = MainGrid.ColumnDefinitions[0].ActualWidth;
+            _uiSettings.Save(AppPaths.UiSettingsFile);
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
