@@ -9,10 +9,39 @@ namespace AZBStudio.Core.Services;
 /// </summary>
 public interface IEntityManager
 {
-    /// <summary>Pages through queues and topics only (names-first loading). Subscriptions load on demand.</summary>
-    IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync(CancellationToken cancellationToken = default);
+    /// <summary>Pages through the queues.</summary>
+    IAsyncEnumerable<EntityDescriptor> ListQueuesAsync(CancellationToken cancellationToken = default);
 
-    IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, CancellationToken cancellationToken = default);
+    /// <summary>Pages through the topics.</summary>
+    IAsyncEnumerable<EntityDescriptor> ListTopicsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Pages through queues, then topics (names-first loading). Subscriptions load on demand.</summary>
+    async IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var queue in ListQueuesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return queue;
+        }
+
+        await foreach (var topic in ListTopicsAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return topic;
+        }
+    }
+
+    /// <summary>
+    /// Pages through a topic's subscriptions. With <paramref name="includeRules"/> false the settings
+    /// carry no rules, and the caller fetches them with <see cref="GetRulesAsync"/> (so it can do that in parallel).
+    /// </summary>
+    IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, bool includeRules, CancellationToken cancellationToken = default);
+
+    /// <summary>Pages through a topic's subscriptions, each with its rules.</summary>
+    IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, CancellationToken cancellationToken = default) =>
+        ListSubscriptionsAsync(topic, includeRules: true, cancellationToken);
+
+    /// <summary>A subscription's rules, as they appear in its <see cref="SubscriptionSettings.Rules"/>.</summary>
+    Task<IReadOnlyList<RuleSettings>> GetRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default);
 
     IAsyncEnumerable<EntityDescriptor> ListRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default);
 
@@ -20,6 +49,13 @@ public interface IEntityManager
     Task<EntityDescriptor?> GetAsync(EntityPath path, CancellationToken cancellationToken = default);
 
     Task<EntityRuntimeCounts> GetRuntimeCountsAsync(EntityPath path, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Counts for many entities at once, in the order asked, each with its own error. By default this
+    /// fetches them one by one, a few at a time; Azure lists them in pages of 100 instead.
+    /// </summary>
+    Task<IReadOnlyList<RuntimeCountsResult>> GetRuntimeCountsAsync(IReadOnlyCollection<EntityPath> paths, CancellationToken cancellationToken = default) =>
+        RuntimeCountsBatch.EachAsync(GetRuntimeCountsAsync, paths, RuntimeCountsBatch.DefaultParallelism, cancellationToken);
 
     Task<EntityDescriptor> CreateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default);
 

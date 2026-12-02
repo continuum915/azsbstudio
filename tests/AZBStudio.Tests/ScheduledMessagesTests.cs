@@ -4,6 +4,7 @@ using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Scheduling;
+using AZBStudio.Core.Services;
 using AZBStudio.Core.ViewModels;
 using AZBStudio.Tests.Fakes;
 using E = AZBStudio.Tests.Fakes.Entities;
@@ -473,7 +474,7 @@ public sealed class ScheduledMessagesTests : IDisposable
         EntityPath? opened = null;
         using var vm = new DashboardViewModel(
             [Row(E.Queue("payments")), Row(E.Topic("orders")), Row(E.Sub("orders", "audit"))],
-            (p, _) => Task.FromResult(counts[p]),
+            RuntimeCountsBatch.FromSingle((p, _) => Task.FromResult(counts[p])),
             openScheduled: p => opened = p);
         await vm.RefreshCommand.ExecuteAsync(null);
 
@@ -501,7 +502,7 @@ public sealed class ScheduledMessagesTests : IDisposable
     {
         using var vm = new DashboardViewModel(
             [Row(E.Queue("payments")), Row(E.Topic("orders"))],
-            (_, _) => Task.FromResult(new EntityRuntimeCounts(0, 0, 0, 0, Now)),
+            RuntimeCountsBatch.FromSingle((_, _) => Task.FromResult(new EntityRuntimeCounts(0, 0, 0, 0, Now))),
             profile: new EmulatorProfile { Name = "Local" });
 
         Assert.Equal(Payments, Assert.Single(vm.AllRows).Path);

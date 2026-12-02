@@ -256,7 +256,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     public partial bool IsFromCache { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SyncText), nameof(StatusSyncText))]
+    [NotifyPropertyChangedFor(nameof(SyncText), nameof(StatusSyncText), nameof(StatusSyncDetail))]
     public partial DateTimeOffset? LastSyncedAt { get; set; }
 
     [ObservableProperty]
@@ -293,7 +293,14 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ? $"From cache · {Browser.EntityCount:N0} entities · {(IsSyncing ? "syncing…" : "not synced")}"
         : IsSyncing ? "Syncing…" : $"{Browser.EntityCount:N0} entities · {SyncText}";
 
-    public string StatusSyncText => LastSyncedAt is { } at ? $"Last sync {at.ToLocalTime():HH:mm:ss}" : "Never synced";
+    public string StatusSyncText => LastSyncedAt is { } at
+        ? $"Last sync {at.ToLocalTime():HH:mm:ss}" + (LastSyncStats is { } stats ? $" · {stats.Elapsed.TotalSeconds:0.0} s" : "")
+        : "Never synced";
+
+    /// <summary>Timing of the last sync, for the status bar tooltip.</summary>
+    public string? StatusSyncDetail => LastSyncStats?.Describe();
+
+    public SyncStats? LastSyncStats { get; private set; }
 
     public string StatusRefreshText => ConnectedProfile?.AutoRefresh switch
     {
@@ -514,6 +521,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         Dashboard = null;
         ConnectedProfile = null;
+        LastSyncStats = null;
         LastSyncedAt = null;
         IsFromCache = false;
         Detail = null;
@@ -561,14 +569,42 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         // Greyed-out rows the user has now seen leave the tree on this sync.
         await _cache.MarkSeenAsync(profileId, Browser.ShownRemovedPaths(), cancellationToken).ConfigureAwait(true);
 
-        var outcome = await _sync.SyncAsync(profileId, _connection.Entities, cancellationToken).ConfigureAwait(true);
-        if (generation != _syncGeneration || ConnectedProfile?.Id != profileId)
+        bool Current() => generation == _syncGeneration && ConnectedProfile?.Id == profileId;
+
+        // A first load (empty tree) highlights nothing as new, even though partial results fill the tree first.
+        var firstLoad = Browser.EntityCount == 0 && Browser.RemovedCount == 0;
+
+        // Fill the tree as queues, topics and each topic's subscriptions arrive. Nothing is removed until the end.
+        // Only with a UI context to marshal to; without one, Progress<T> would call back on the thread pool.
+        var partialOpen = true;
+        IProgress<IReadOnlyList<CachedEntity>>? progress = SynchronizationContext.Current is null ? null : new Progress<IReadOnlyList<CachedEntity>>(partial =>
+        {
+            if (partialOpen && Current())
+            {
+                Browser.Load(partial);
+                OnPropertyChanged(nameof(SidebarFootText));
+                OnPropertyChanged(nameof(StatusEntityText));
+            }
+        });
+
+        SyncOutcome outcome;
+        try
+        {
+            outcome = await _sync.SyncAsync(profileId, _connection.Entities, progress, cancellationToken).ConfigureAwait(true);
+        }
+        finally
+        {
+            partialOpen = false;
+        }
+
+        if (!Current())
         {
             return; // A newer sync or a profile switch superseded this one.
         }
 
-        Browser.Load(outcome.Entities, outcome.Diff);
+        Browser.Load(outcome.Entities, firstLoad ? null : outcome.Diff);
         IsFromCache = false;
+        LastSyncStats = outcome.Stats;
         LastSyncedAt = DateTimeOffset.Now;
         if (outcome.FailedTopics.Count > 0)
         {

@@ -10,14 +10,24 @@ namespace AZBStudio.ServiceBus;
 /// <summary>Thin wrapper over <see cref="ServiceBusAdministrationClient"/>. Also used for emulator 2.0+.</summary>
 public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : IEntityManager
 {
-    public async IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync(
+    /// <summary>Subscription count listings in flight at once when counts are fetched in bulk.</summary>
+    private const int BulkConcurrency = 16;
+
+    /// <summary>Below this many entities, counts are fetched one by one rather than by listing every entity.</summary>
+    private const int BulkThreshold = 8;
+
+    public async IAsyncEnumerable<EntityDescriptor> ListQueuesAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await foreach (var queue in admin.GetQueuesAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return new EntityDescriptor(EntityPath.Queue(queue.Name), EntitySettingsMapper.ToSettings(queue).ToJson());
         }
+    }
 
+    public async IAsyncEnumerable<EntityDescriptor> ListTopicsAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         await foreach (var topic in admin.GetTopicsAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return new EntityDescriptor(EntityPath.TopicPath(topic.Name), EntitySettingsMapper.ToSettings(topic).ToJson());
@@ -26,17 +36,22 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
 
     public async IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(
         string topic,
+        bool includeRules,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // Rules travel with their subscription, so routing and search work from the cache alone.
         await foreach (var sub in admin.GetSubscriptionsAsync(topic, cancellationToken).ConfigureAwait(false))
         {
-            var rules = await GetRuleSettingsAsync(topic, sub.SubscriptionName, cancellationToken).ConfigureAwait(false);
+            var rules = includeRules
+                ? await GetRulesAsync(topic, sub.SubscriptionName, cancellationToken).ConfigureAwait(false)
+                : [];
             yield return new EntityDescriptor(
                 EntityPath.SubscriptionPath(topic, sub.SubscriptionName),
                 EntitySettingsMapper.ToSettings(sub, rules).ToJson());
         }
     }
+
+    public Task<IReadOnlyList<RuleSettings>> GetRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default) =>
+        GetRuleSettingsAsync(topic, subscription, cancellationToken);
 
     public async IAsyncEnumerable<EntityDescriptor> ListRulesAsync(
         string topic,
@@ -115,6 +130,115 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
 
             default:
                 throw new NotSupportedException($"{path.Kind} entities have no runtime counts.");
+        }
+    }
+
+    /// <summary>
+    /// Lists runtime properties in pages of 100 (queues, topics, and each topic's subscriptions) instead of
+    /// asking for every entity separately. Small batches still go one by one.
+    /// </summary>
+    public async Task<IReadOnlyList<RuntimeCountsResult>> GetRuntimeCountsAsync(IReadOnlyCollection<EntityPath> paths, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count < BulkThreshold)
+        {
+            return await RuntimeCountsBatch.EachAsync(GetRuntimeCountsAsync, paths, RuntimeCountsBatch.DefaultParallelism, cancellationToken).ConfigureAwait(false);
+        }
+
+        var results = new System.Collections.Concurrent.ConcurrentDictionary<EntityPath, RuntimeCountsResult>();
+        var tasks = new List<Task>();
+        var queues = paths.Where(p => p.Kind == EntityKind.Queue).ToList();
+        var topics = paths.Where(p => p.Kind == EntityKind.Topic).ToList();
+        if (queues.Count > 0)
+        {
+            tasks.Add(CollectAsync(queues, ListQueueCountsAsync(cancellationToken), results));
+        }
+
+        if (topics.Count > 0)
+        {
+            tasks.Add(CollectAsync(topics, ListTopicCountsAsync(cancellationToken), results));
+        }
+
+        using var gate = new SemaphoreSlim(BulkConcurrency);
+        foreach (var group in paths.Where(p => p.Kind == EntityKind.Subscription).GroupBy(p => p.Topic!, StringComparer.Ordinal))
+        {
+            var wanted = group.ToList();
+            tasks.Add(Task.Run(async () =>
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await CollectAsync(wanted, ListSubscriptionCountsAsync(group.Key, cancellationToken), results).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, cancellationToken));
+        }
+
+        foreach (var other in paths.Where(p => p.Kind is not (EntityKind.Queue or EntityKind.Topic or EntityKind.Subscription)))
+        {
+            results[other] = new RuntimeCountsResult(other, null, new NotSupportedException($"{other.Kind} entities have no runtime counts."));
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        return [.. paths.Select(p => results[p])];
+    }
+
+    /// <summary>Matches a listing against the wanted paths. A failed listing fails all of them; a missing entity is "not found".</summary>
+    private static async Task CollectAsync(
+        IReadOnlyList<EntityPath> wanted,
+        IAsyncEnumerable<(EntityPath Path, EntityRuntimeCounts Counts)> listing,
+        System.Collections.Concurrent.ConcurrentDictionary<EntityPath, RuntimeCountsResult> results)
+    {
+        try
+        {
+            var listed = new Dictionary<EntityPath, EntityRuntimeCounts>();
+            await foreach (var (path, counts) in listing.ConfigureAwait(false))
+            {
+                listed[path] = counts;
+            }
+
+            foreach (var path in wanted)
+            {
+                results[path] = listed.TryGetValue(path, out var counts)
+                    ? new RuntimeCountsResult(path, counts, null)
+                    : new RuntimeCountsResult(path, null, new InvalidOperationException($"The messaging entity '{path}' could not be found."));
+            }
+        }
+#pragma warning disable CA1031 // Reported per entity, like a single failed fetch.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            foreach (var path in wanted)
+            {
+                results[path] = new RuntimeCountsResult(path, null, ex);
+            }
+        }
+#pragma warning restore CA1031
+    }
+
+    private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListQueueCountsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var r in admin.GetQueuesRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return (EntityPath.Queue(r.Name), new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, r.ScheduledMessageCount, r.TransferDeadLetterMessageCount, DateTimeOffset.UtcNow));
+        }
+    }
+
+    private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListTopicCountsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var r in admin.GetTopicsRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            yield return (EntityPath.TopicPath(r.Name), new EntityRuntimeCounts(0, 0, r.ScheduledMessageCount, 0, DateTimeOffset.UtcNow));
+        }
+    }
+
+    private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListSubscriptionCountsAsync(string topic, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var r in admin.GetSubscriptionsRuntimePropertiesAsync(topic, cancellationToken).ConfigureAwait(false))
+        {
+            yield return (EntityPath.SubscriptionPath(topic, r.SubscriptionName), new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, 0, r.TransferDeadLetterMessageCount, DateTimeOffset.UtcNow));
         }
     }
 

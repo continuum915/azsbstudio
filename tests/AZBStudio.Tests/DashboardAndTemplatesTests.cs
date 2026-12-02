@@ -5,6 +5,7 @@ using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Templates;
+using AZBStudio.Core.Services;
 using AZBStudio.Core.ViewModels;
 using AZBStudio.Tests.Fakes;
 using E = AZBStudio.Tests.Fakes.Entities;
@@ -30,7 +31,7 @@ public sealed class DashboardAndTemplatesTests : IDisposable
 
     private DashboardViewModel Dashboard(Action<EntityPath>? navigate = null) => new(
         [Row(E.Queue("orders")), Row(E.Queue("payments")), Row(E.Topic("events")), Row(E.Sub("events", "audit"))],
-        Fetch,
+        RuntimeCountsBatch.FromSingle(Fetch),
         navigate);
 
     [Fact]

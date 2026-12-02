@@ -14,9 +14,15 @@ internal sealed class EmulatorCountingEntityManager(IEntityManager inner, Servic
 {
     public const int MaxCounted = 5000;
 
-    public IAsyncEnumerable<EntityDescriptor> ListQueuesAndTopicsAsync(CancellationToken cancellationToken = default) => inner.ListQueuesAndTopicsAsync(cancellationToken);
+    public IAsyncEnumerable<EntityDescriptor> ListQueuesAsync(CancellationToken cancellationToken = default) => inner.ListQueuesAsync(cancellationToken);
 
-    public IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, CancellationToken cancellationToken = default) => inner.ListSubscriptionsAsync(topic, cancellationToken);
+    public IAsyncEnumerable<EntityDescriptor> ListTopicsAsync(CancellationToken cancellationToken = default) => inner.ListTopicsAsync(cancellationToken);
+
+    public IAsyncEnumerable<EntityDescriptor> ListSubscriptionsAsync(string topic, bool includeRules, CancellationToken cancellationToken = default) =>
+        inner.ListSubscriptionsAsync(topic, includeRules, cancellationToken);
+
+    public Task<IReadOnlyList<RuleSettings>> GetRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default) =>
+        inner.GetRulesAsync(topic, subscription, cancellationToken);
 
     public IAsyncEnumerable<EntityDescriptor> ListRulesAsync(string topic, string subscription, CancellationToken cancellationToken = default) =>
         inner.ListRulesAsync(topic, subscription, cancellationToken);
