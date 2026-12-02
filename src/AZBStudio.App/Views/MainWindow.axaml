@@ -95,8 +95,108 @@
           </Popup>
         </Panel>
 
-        <TextBox Grid.Column="2" x:Name="SearchBox" Width="380" Text="{Binding Browser.SearchText}"
-                 PlaceholderText="Search entities, rules, forward targets (Ctrl+K)" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <TextBox x:Name="SearchBox" Width="380" Text="{Binding Browser.SearchText}"
+                   PlaceholderText="Search entities, rules, forward targets (Ctrl+K)" VerticalAlignment="Center" />
+          <Button Classes="btn" Classes.primary="{Binding Browser.IsFiltered}" VerticalAlignment="Center"
+                  ToolTip.Tip="Filter the sidebar and live counts by type, queue role (such as MassTransit _error queues), state and name">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Filter" />
+              <TextBlock Text="▾" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedLeft">
+                <ScrollViewer MaxHeight="640">
+                  <StackPanel Width="360" Spacing="12" Margin="4,4,18,4">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="Filter" FontWeight="SemiBold" />
+                        <TextBlock Classes="muted small" TextWrapping="Wrap"
+                                   Text="Applies to the sidebar, search and live counts for this connection, and is saved with it. The routing map always shows everything." />
+                      </StackPanel>
+                      <Button Grid.Column="1" Classes="btn ghost sm" Content="Reset" VerticalAlignment="Top"
+                              Command="{Binding Browser.ResetFilterCommand}" IsEnabled="{Binding Browser.IsFiltered}" />
+                    </Grid>
+
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="TYPE" Classes="section" />
+                      <WrapPanel ItemSpacing="12">
+                        <CheckBox Content="Topics" IsChecked="{Binding Browser.ShowTopics}" />
+                        <CheckBox Content="Subscriptions" IsChecked="{Binding Browser.ShowSubscriptions}" />
+                        <CheckBox Content="Queues" IsChecked="{Binding Browser.ShowQueues}" />
+                      </WrapPanel>
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="QUEUE ROLE" Classes="section" />
+                      <Grid ColumnDefinitions="*,110" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                        <TextBlock Grid.Row="0" Text="Endpoint queues" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch"
+                                  ItemsSource="{x:Static vm:EntityBrowserViewModel.RoleModes}" SelectedItem="{Binding Browser.EndpointsMode}"
+                                  DisplayMemberBinding="{Binding Label, x:DataType=vm:RoleModeChoice}" />
+                        <TextBlock Grid.Row="1" Text="Error queues (name_error)" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
+                                  ItemsSource="{x:Static vm:EntityBrowserViewModel.RoleModes}" SelectedItem="{Binding Browser.ErrorsMode}"
+                                  DisplayMemberBinding="{Binding Label, x:DataType=vm:RoleModeChoice}" />
+                        <TextBlock Grid.Row="2" Text="Skipped queues (name_skipped)" VerticalAlignment="Center" />
+                        <ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch"
+                                  ItemsSource="{x:Static vm:EntityBrowserViewModel.RoleModes}" SelectedItem="{Binding Browser.SkippedMode}"
+                                  DisplayMemberBinding="{Binding Label, x:DataType=vm:RoleModeChoice}" />
+                      </Grid>
+                      <TextBlock Classes="muted small" TextWrapping="Wrap"
+                                 Text="Only lists just the queues in those roles, with no topics or subscriptions." />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="STATE" Classes="section" />
+                      <CheckBox Content="Only entities that forward" IsChecked="{Binding Browser.ForwardingOnly}" />
+                      <CheckBox IsChecked="{Binding Browser.DeadLettersOnly}">
+                        <TextBlock Text="Only entities with dead letters (as counts load)" TextWrapping="Wrap" />
+                      </CheckBox>
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="NAME" Classes="section" />
+                      <TextBlock Text="Include only names matching" Classes="small" />
+                      <TextBox Text="{Binding Browser.IncludeText}" AcceptsReturn="True" TextWrapping="NoWrap" Height="56"
+                               FontFamily="{DynamicResource MonoFont}" PlaceholderText="orders-*" />
+                      <TextBlock Text="Exclude names matching" Classes="small" />
+                      <TextBox Text="{Binding Browser.ExcludeText}" AcceptsReturn="True" TextWrapping="NoWrap" Height="56"
+                               FontFamily="{DynamicResource MonoFont}" PlaceholderText="test-*&#10;re:^temp\d+$" />
+                      <TextBlock Classes="muted small" TextWrapping="Wrap"
+                                 Text="One per line. * matches anything, ? one character, re: starts a regular expression. A subscription also matches on topic/subscriptions/name." />
+                      <TextBlock Text="{Binding Browser.PatternProblem}" IsVisible="{Binding Browser.HasPatternProblem}" Classes="small"
+                                 Foreground="{DynamicResource Err}" TextWrapping="Wrap" />
+                      <Button Classes="btn sm primary" HorizontalAlignment="Right" Content="Apply names"
+                              Command="{Binding Browser.ApplyPatternsCommand}" IsEnabled="{Binding Browser.PatternsChanged}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="HIDDEN" Classes="section" />
+                      <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding !Browser.HasHiddenPaths}"
+                                 Text="Right-click a queue, topic or subscription in the sidebar to hide it." />
+                      <ScrollViewer MaxHeight="140" IsVisible="{Binding Browser.HasHiddenPaths}">
+                        <ItemsControl ItemsSource="{Binding Browser.HiddenPaths}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock Text="{Binding}" Classes="small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}" />
+                                <Button Grid.Column="1" Classes="btn ghost sm" Content="Show"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.UnhidePathCommand}"
+                                        CommandParameter="{Binding}" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </ScrollViewer>
+                      <CheckBox Content="Show hidden entities, dimmed" IsChecked="{Binding Browser.ShowHidden}" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
 
         <Button Grid.Column="3" Classes="btn" Classes.primary="{Binding IsRoutingMapOpen}" HorizontalAlignment="Left"
                 Command="{Binding OpenRoutingMapCommand}" ToolTip.Tip="Every route in this namespace, and what's broken">
@@ -187,6 +287,30 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <!-- Active filters as removable pills, then how much is shown -->
+          <StackPanel DockPanel.Dock="Top" Margin="10,0,10,4" Spacing="4">
+            <ItemsControl ItemsSource="{Binding Browser.Pills}" IsVisible="{Binding Browser.HasPills}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel ItemSpacing="4" LineSpacing="4" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:FilterPill">
+                  <Button Classes="pill" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).Browser.RemovePillCommand}"
+                          CommandParameter="{Binding}" ToolTip.Tip="Remove this filter">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding Text}" MaxWidth="240" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="✕" Classes="muted" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="{Binding Browser.ShowingText}" Classes="muted small" Margin="2,0,0,0" TextTrimming="CharacterEllipsis" />
+            <Button Classes="btn ghost sm" HorizontalAlignment="Left" Content="{Binding Browser.FilteredOutMatchesText}"
+                    IsVisible="{Binding Browser.HasFilteredOutMatches}" Command="{Binding Browser.ShowFilteredMatchesCommand}" />
+          </StackPanel>
           <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="{Binding SidebarFootText}" Classes="muted small" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -210,9 +334,19 @@
           </Border>
           <ListBox x:Name="EntityList" Classes="tree" ItemsSource="{Binding Browser.Rows}" SelectedItem="{Binding Browser.SelectedRow}"
                    ScrollViewer.HorizontalScrollBarVisibility="Auto">
+            <!-- One menu for the whole list (not one per row, which would slow scrolling); right-click selects the row first. -->
+            <ListBox.ContextMenu>
+              <ContextMenu IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <MenuItem Header="Hide" Command="{Binding HideEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsUserHidden, FallbackValue=True}" />
+                <MenuItem Header="Show again" Command="{Binding UnhideEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsUserHidden, FallbackValue=False}" />
+                <MenuItem Header="Exclude names like this…" Command="{Binding ExcludeLikeCommand}" CommandParameter="{Binding Browser.SelectedRow}" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:EntityRowViewModel">
-                <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}">
+                <StackPanel Classes.removed="{Binding IsRemoved}" Classes.new="{Binding IsNew}" Classes.userhidden="{Binding IsUserHidden}" Classes.context="{Binding IsContext}">
                   <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" Height="28" Margin="{Binding Indent, Converter={x:Static conv:LayoutConverters.LeftMargin}}">
                     <!-- Row parts that only some rows need are built only for those rows (null content builds nothing),
                          because the list rebuilds a row's controls each time it scrolls into view. -->
@@ -254,6 +388,9 @@
                                 </DataTemplate>
                                 <DataTemplate DataType="vm:RemovedRowTag">
                                   <Border Classes="tag del"><TextBlock Text="{Binding Text}" /></Border>
+                                </DataTemplate>
+                                <DataTemplate DataType="vm:HiddenRowTag">
+                                  <Border Classes="tag hid" ToolTip.Tip="{Binding Reason}"><TextBlock Text="{Binding Text}" /></Border>
                                 </DataTemplate>
                               </ItemsControl.DataTemplates>
                             </ItemsControl>

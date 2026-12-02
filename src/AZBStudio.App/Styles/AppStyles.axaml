@@ -178,6 +178,8 @@
   <Style Selector="Border.tag.new"><Setter Property="Background" Value="{DynamicResource OkSoft}" /></Style>
   <Style Selector="Border.tag.new > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Ok}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
   <Style Selector="Border.tag.del"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.hid"><Setter Property="Background" Value="{DynamicResource Surface2}" /></Style>
+  <Style Selector="Border.tag.hid > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Muted}" /></Style>
   <Style Selector="Border.tag.del > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
 
   <!-- Counts -->
@@ -192,6 +194,11 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
+  <!-- Hidden rows (while "Show hidden" is on) and topics listed only for their subscriptions -->
+  <Style Selector="StackPanel.userhidden, StackPanel.context">
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
+
   <!-- Removed rows: struck through and dimmed -->
   <Style Selector="StackPanel.removed">
     <Setter Property="Opacity" Value="0.6" />
@@ -199,6 +206,20 @@
   <Style Selector="StackPanel.removed TextBlock.tname">
     <Setter Property="TextDecorations" Value="Strikethrough" />
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+
+  <!-- Filter pills above the sidebar list -->
+  <Style Selector="Button.pill">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="Button.pill:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface2}" />
   </Style>
 
   <!-- Tree chevron -->

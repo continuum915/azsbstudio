@@ -13,6 +13,7 @@
             <TextBlock Classes="h1" Text="{Binding Title}" />
             <TextBlock Classes="muted" TextWrapping="Wrap"
                        Text="Active, dead-letter and scheduled counts for every queue and subscription, and scheduled counts for topics, refreshed on a timer. New dead letters and sudden jumps in active messages are highlighted. Click a name to open it, or a scheduled count to see those messages." />
+            <TextBlock Classes="muted small" Text="{Binding HiddenText}" IsVisible="{Binding HasHidden}" TextWrapping="Wrap" />
           </StackPanel>
           <Button Grid.Column="1" Classes="btn sm" Content="Close" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseDashboardCommand}"
                   VerticalAlignment="Top" />

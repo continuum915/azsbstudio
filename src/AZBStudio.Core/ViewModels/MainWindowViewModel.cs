@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
@@ -27,6 +28,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly EntitySyncService _sync;
     private readonly ISendTemplateStore? _templates;
     private readonly IScheduledLog? _scheduledLog;
+    private readonly IViewFilterStore _viewFilters;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -41,8 +43,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SecretStoreStatus? secretStatus = null,
         IEmulatorControl? emulator = null,
         ISendTemplateStore? templates = null,
-        IScheduledLog? scheduledLog = null)
+        IScheduledLog? scheduledLog = null,
+        IViewFilterStore? viewFilters = null)
     {
+        _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
+        Browser.ViewFilterChanged += (_, _) => _ = OnViewFilterChangedAsync();
         _templates = templates;
         _scheduledLog = scheduledLog;
         _profileStore = profileStore;
@@ -129,7 +134,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         RoutingMap = null;
         Browser.SelectedRow = null;
-        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled);
+        Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled, isShown: Browser.IsShownForCounts);
     }
 
     [RelayCommand]
@@ -415,6 +420,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await _scheduledLog.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
         }
 
+        await _viewFilters.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+
         if (ReferenceEquals(ActiveProfile, profile))
         {
             await DisconnectAsync().ConfigureAwait(true);
@@ -467,6 +474,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var profile = ActiveProfile.Profile;
         try
         {
+            await LoadViewFilterAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+
             // Show the last-known entity list at once; the sync below reconciles it.
             var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);
             if (cached.Count > 0)
@@ -526,6 +535,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsFromCache = false;
         Detail = null;
         Browser.Load([]);
+        Browser.SetViewFilter(EntityViewFilter.Default);
     }
 
     /// <summary>Reconnects to the active profile after a failure.</summary>
