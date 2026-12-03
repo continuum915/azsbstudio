@@ -295,4 +295,54 @@ public sealed class SidebarTreeTests : IDisposable
         Assert.Equal(["q:billing"], (await layouts.LoadAsync(vm.Profiles[0].Profile.Id, TestContext.Current.CancellationToken)).Open);
         layouts.Dispose();
     }
+
+    [Fact]
+    public void Search_lists_loose_matches_only_when_nothing_contains_the_text()
+    {
+        var browser = Build();
+
+        // "prodlog" is only in "productionlog.*" as letters in order, so those loose matches are listed.
+        browser.SearchText = "prodlog";
+        Assert.Equal(["productionlog.start", "productionlog.stop"], browser.Rows.Select(r => r.Name).Order());
+
+        // "stop" is in a name, so long names that merely hold s, t, o, p in order are left out.
+        browser.SearchText = "stop";
+        Assert.Equal(["productionlog.stop"], browser.Rows.Select(r => r.Name));
+    }
+
+    [Fact]
+    public void Opening_a_group_inserts_its_rows_without_refilling_the_list()
+    {
+        var browser = Build();
+        var changes = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        browser.Items.CollectionChanged += (_, e) => changes.Add(e.Action);
+        var before = browser.Items.ToList();
+
+        browser.ToggleGroupCommand.Execute(Group(browser, "productionlog"));
+
+        Assert.Equal([System.Collections.Specialized.NotifyCollectionChangedAction.Add, System.Collections.Specialized.NotifyCollectionChangedAction.Add], changes);
+        Assert.All(before, row => Assert.Contains(row, browser.Items));
+
+        changes.Clear();
+        browser.ToggleGroupCommand.Execute(Group(browser, "productionlog"));
+        Assert.Equal(before, browser.Items);
+        Assert.Equal([System.Collections.Specialized.NotifyCollectionChangedAction.Remove, System.Collections.Specialized.NotifyCollectionChangedAction.Remove], changes);
+    }
+
+    [Theory]
+    [InlineData("abcde", "abXde")]
+    [InlineData("abc", "abcxyz")]
+    [InlineData("abcxyz", "abc")]
+    [InlineData("abc", "xyz")]
+    [InlineData("", "abc")]
+    [InlineData("aab", "ab")]
+    public void Sync_makes_a_list_equal_to_another(string from, string to)
+    {
+        var pool = "abcdefghijklmnopqrstuvwxyzX".ToDictionary(c => c, c => c.ToString());
+        var target = new System.Collections.ObjectModel.ObservableCollection<string>(from.Select(c => pool[c]));
+
+        EntityBrowserViewModel.Sync(target, [.. to.Select(c => pool[c])]);
+
+        Assert.Equal(to.Select(c => c.ToString()), target);
+    }
 }

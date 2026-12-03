@@ -501,21 +501,46 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         var next = BuildRows();
         var entities = next.OfType<EntityRowViewModel>().ToList();
 
-        Items.Clear();
-        foreach (var row in next)
-        {
-            Items.Add(row);
-        }
-
-        Rows.Clear();
-        foreach (var row in entities)
-        {
-            Rows.Add(row);
-        }
+        Sync(Items, next);
+        Sync(Rows, entities);
 
         ShownCount = _rows.Values.Count(r => !r.IsRemoved && Passes(r));
         SelectedRow = selected is { } p && _rows.TryGetValue(p, out var keep) && entities.Contains(keep) ? keep : null;
         RowsRebuilt?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Makes <paramref name="target"/> equal to <paramref name="next"/> by replacing only the part between what they
+    /// share at the start and the end. Opening or closing a group then inserts or removes just its rows, so the list
+    /// keeps its scroll position and the rows on screen, rather than being cleared and refilled (which left it blank
+    /// until scrolled).
+    /// </summary>
+    internal static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> next)
+        where T : class
+    {
+        var start = 0;
+        while (start < target.Count && start < next.Count && ReferenceEquals(target[start], next[start]))
+        {
+            start++;
+        }
+
+        var oldEnd = target.Count;
+        var newEnd = next.Count;
+        while (oldEnd > start && newEnd > start && ReferenceEquals(target[oldEnd - 1], next[newEnd - 1]))
+        {
+            oldEnd--;
+            newEnd--;
+        }
+
+        for (var i = oldEnd - 1; i >= start; i--)
+        {
+            target.RemoveAt(i);
+        }
+
+        for (var i = start; i < newEnd; i++)
+        {
+            target.Insert(i, next[i]);
+        }
     }
 
     /// <summary>Passes the filter, counting hidden entities as out unless "Show hidden" is on.</summary>
@@ -544,7 +569,14 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
+                // Loose matches (the letters in order) are listed only when nothing contains the text: names that
+                // share a long prefix such as "company.messages." hold most letters, so they'd match almost anything.
                 var hits = _index.SearchHits(SearchText);
+                if (hits.Any(h => !h.Fuzzy))
+                {
+                    hits = [.. hits.Where(h => !h.Fuzzy)];
+                }
+
                 var result = new List<EntityRowViewModel>();
                 var hints = new Dictionary<EntityRowViewModel, string?>();
                 foreach (var hit in hits)
