@@ -2,8 +2,11 @@ using AZBStudio.Core.Entities;
 
 namespace AZBStudio.Core.Search;
 
-/// <summary>A search result: the entity and, when the match was not on its path, what matched.</summary>
-public sealed record SearchHit(EntityPath Path, string? Hint);
+/// <summary>
+/// A search result: the entity and, when the match was not on its path, what matched. <paramref name="Fuzzy"/> marks
+/// a loose match (the query's letters in order, not side by side).
+/// </summary>
+public sealed record SearchHit(EntityPath Path, string? Hint, bool Fuzzy = false);
 
 /// <summary>Extra searchable text for an entity, such as a rule expression or a forward target.</summary>
 public sealed record SearchKeyword(string Text, string Hint);
@@ -69,7 +72,7 @@ public sealed class EntityIndex
             .OrderBy(m => m.Position)
             .Select(m => new SearchHit(m.Entry.Path, null))
             .Concat(onKeyword)
-            .Concat(fuzzy.Select(e => new SearchHit(e.Path, null)))
+            .Concat(fuzzy.Select(e => new SearchHit(e.Path, null, Fuzzy: true)))
             .Take(limit)
             .ToList();
     }

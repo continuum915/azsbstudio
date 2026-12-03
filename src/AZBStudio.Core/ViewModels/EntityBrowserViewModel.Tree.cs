@@ -165,7 +165,7 @@ public sealed partial class EntityBrowserViewModel
             _open.Remove(group.Key);
         }
 
-        RebuildKeepingGroup(group);
+        Rebuild();
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -249,7 +249,7 @@ public sealed partial class EntityBrowserViewModel
             _closedSections.Clear();
         }
 
-        RebuildKeepingGroup(below);
+        Rebuild();
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -258,15 +258,6 @@ public sealed partial class EntityBrowserViewModel
         (ancestor.IsSection || group == ancestor ||
          (group.Prefix.Length > ancestor.Prefix.Length && group.Prefix.StartsWith(ancestor.Prefix, StringComparison.OrdinalIgnoreCase)
           && group.Prefix[ancestor.Prefix.Length] is '.' or '/'));
-
-    private void RebuildKeepingGroup(GroupRowViewModel? group)
-    {
-        Rebuild();
-        if (group is not null && SelectedRow is null && _groups.TryGetValue(group.Key, out var same) && Items.Contains(same))
-        {
-            SelectedItem = same;
-        }
-    }
 
     /// <summary>Called when a row's counts or problems change: keeps the totals on its groups and endpoint current.</summary>
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
