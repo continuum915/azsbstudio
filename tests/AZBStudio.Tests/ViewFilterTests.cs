@@ -20,9 +20,10 @@ public sealed class ViewFilterTests : IDisposable
     private static CachedEntity Cached(EntityPath path, EntitySettings? settings = null) =>
         new(new EntityDescriptor(path, settings?.ToJson() ?? "{}"), T0, T0, null);
 
+    /// <summary>A browser showing the flat list; the tree has its own tests (SidebarTreeTests).</summary>
     private static EntityBrowserViewModel Build()
     {
-        var browser = new EntityBrowserViewModel();
+        var browser = new EntityBrowserViewModel { IsTreeView = false };
         browser.Load(
         [
             Cached(EntityPath.TopicPath("orders"), new TopicSettings()),
@@ -277,7 +278,7 @@ public sealed class ViewFilterTests : IDisposable
         Assert.Equal("bill*", vm.Browser.ExcludeText);
 
         await vm.SelectProfileCommand.ExecuteAsync(vm.Profiles[1]);
-        Assert.Equal(3, vm.Browser.Rows.Count);
+        Assert.Equal(3, vm.Browser.ShownCount);
         Assert.True(vm.Browser.ViewFilter.IsDefault);
 
         await vm.SelectProfileCommand.ExecuteAsync(vm.Profiles[0]);

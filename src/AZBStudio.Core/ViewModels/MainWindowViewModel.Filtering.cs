@@ -1,4 +1,5 @@
 using AZBStudio.Core.Filtering;
+using AZBStudio.Core.Navigation;
 using CommunityToolkit.Mvvm.Input;
 
 namespace AZBStudio.Core.ViewModels;
@@ -103,6 +104,47 @@ public sealed partial class MainWindowViewModel
         catch (UnauthorizedAccessException ex)
         {
             StatusMessage = $"Couldn't save the filter: {ex.Message}";
+        }
+    }
+
+    private async Task LoadLayoutAsync(Guid profileId, CancellationToken cancellationToken)
+    {
+        SidebarLayout layout;
+        try
+        {
+            layout = await _layouts.LoadAsync(profileId, cancellationToken).ConfigureAwait(true);
+        }
+        catch (IOException)
+        {
+            layout = SidebarLayout.Default;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            layout = SidebarLayout.Default;
+        }
+
+        Browser.SetLayout(layout);
+    }
+
+    /// <summary>Saves which sidebar groups are open, and tree or flat, for the connected profile.</summary>
+    private async Task OnLayoutChangedAsync()
+    {
+        if (ActiveProfile is not { } profile)
+        {
+            return;
+        }
+
+        try
+        {
+            await _layouts.SaveAsync(profile.Profile.Id, Browser.Layout).ConfigureAwait(true);
+        }
+        catch (IOException ex)
+        {
+            StatusMessage = $"Couldn't save the sidebar layout: {ex.Message}";
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            StatusMessage = $"Couldn't save the sidebar layout: {ex.Message}";
         }
     }
 }

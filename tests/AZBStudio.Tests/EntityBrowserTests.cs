@@ -17,9 +17,10 @@ public class EntityBrowserTests
         Rules = [new RuleSettings("eu-only", FilterSettings.Sql("region = 'EU'"))],
     };
 
+    /// <summary>A browser showing the flat list; the tree has its own tests (SidebarTreeTests).</summary>
     private static EntityBrowserViewModel Build()
     {
-        var browser = new EntityBrowserViewModel();
+        var browser = new EntityBrowserViewModel { IsTreeView = false };
         browser.Load(
         [
             Cached(EntityPath.TopicPath("orders"), new TopicSettings()),
@@ -44,7 +45,7 @@ public class EntityBrowserTests
         browser.ToggleExpandCommand.Execute(browser.Rows[0]);
 
         Assert.Equal(["orders", "audit", "eu-warehouse", "legacy", "shipping", "warehouse-eu"], browser.Rows.Select(r => r.Name));
-        Assert.Equal(22, browser.Rows[1].Indent);
+        Assert.Equal(SidebarRow.IndentStep, browser.Rows[1].Indent);
     }
 
     [Fact]

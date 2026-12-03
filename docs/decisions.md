@@ -255,6 +255,22 @@ so later changes can tell what they would be undoing.
 - **Hidden entities** (right-click Hide) leave every list until "Show hidden" brings them back dimmed. Hiding a topic
   hides its subscriptions. The context menu belongs to the list, not each row, so scrolling long lists stays cheap.
 
+## Sidebar tree
+
+- **Grouping is automatic, from names.** Split only on `.` and `/` (never `_` or `-`, which join words in MassTransit
+  names). A group exists only where 2 or more names share it, and a chain of groups each holding just one more group
+  merges into one row (`workqueues.v1.salesorders.jobs`), so the tree stays shallow. Topics and queues are separate
+  sections because their names follow different patterns.
+- **Error and skipped queues nest under their endpoint** when it exists; when the filter leaves the endpoint out it is
+  shown greyed and open, so its `_error` queue still has a parent. Collapsed, the endpoint shows "N failed" from the
+  active counts of those queues.
+- **Group totals use the counts loaded so far** (rows seen on screen, or a live counts refresh). Fetching every
+  entity's count just to fill closed groups would cost one request per entity.
+- **Search and state filters keep the tree**, opening every group that holds a match; closing one by hand lasts until
+  the search or filter changes. Clearing the search brings back the groups you had open.
+- **Still one flat, virtualized list underneath**: groups are rows with an indent, so scrolling stays as fast as before.
+  Tree is the default for every profile; "Flat list" gives back the old list, and the choice is saved per profile.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and

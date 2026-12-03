@@ -1,6 +1,7 @@
 using AZBStudio.App.Views;
 using AZBStudio.Core.Cache;
 using AZBStudio.Core.Filtering;
+using AZBStudio.Core.Navigation;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
@@ -31,6 +32,7 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton<ISendTemplateStore>(_ => new JsonSendTemplateStore(AppPaths.TemplatesFile));
         services.AddSingleton<IScheduledLog>(_ => new JsonScheduledLog(AppPaths.ScheduledFile));
         services.AddSingleton<IViewFilterStore>(_ => new JsonViewFilterStore(AppPaths.ViewFiltersFile));
+        services.AddSingleton<ISidebarLayoutStore>(_ => new JsonSidebarLayoutStore(AppPaths.SidebarLayoutsFile));
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

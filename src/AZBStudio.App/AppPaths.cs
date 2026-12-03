@@ -18,6 +18,9 @@ internal static class AppPaths
     /// <summary>Each profile's sidebar filter: types, queue roles, name patterns and hidden entities.</summary>
     public static string ViewFiltersFile => Path.Combine(DataDirectory, "view-filters.json");
 
+    /// <summary>Each profile's sidebar layout: tree or flat, and which groups are open.</summary>
+    public static string SidebarLayoutsFile => Path.Combine(DataDirectory, "sidebar-layouts.json");
+
     /// <summary>Window layout preferences, such as the sidebar width.</summary>
     public static string UiSettingsFile => Path.Combine(DataDirectory, "ui-settings.json");
 

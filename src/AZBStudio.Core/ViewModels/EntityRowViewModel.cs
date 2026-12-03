@@ -7,7 +7,7 @@ namespace AZBStudio.Core.ViewModels;
 /// <summary>
 /// One row of the flattened, virtualized entity list. Counts are filled in lazily for rows on screen.
 /// </summary>
-public sealed partial class EntityRowViewModel : ViewModelBase
+public sealed partial class EntityRowViewModel : SidebarRow
 {
     public EntityRowViewModel(CachedEntity entity)
     {
@@ -38,7 +38,12 @@ public sealed partial class EntityRowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(DisplayName), nameof(Indent))]
     public partial bool ShowFullPath { get; set; }
 
-    public string DisplayName => ShowFullPath ? FullPath : Name;
+    public string DisplayName => ShowFullPath ? FullPath : TreeLabel ?? Name;
+
+    /// <summary>What the row shows in the tree under a name-prefix group: the rest of its name after the group's prefix.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayName))]
+    public partial string? TreeLabel { get; set; }
 
     public EntityKind Kind => Path.Kind;
 
@@ -66,12 +71,32 @@ public sealed partial class EntityRowViewModel : ViewModelBase
 
     public bool IsRule => Kind == EntityKind.Rule;
 
-    /// <summary>Left indent in the tree: subscriptions sit under their topic.</summary>
-    public double Indent => !ShowFullPath && IsSubscription ? 22 : 0;
+    /// <summary>Left indent in the tree; none in flat lists.</summary>
+    public override double Indent => ShowFullPath ? 0 : base.Indent;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ChevronGlyph))]
+    [NotifyPropertyChangedFor(nameof(ChevronGlyph), nameof(NestedFaultText), nameof(HasNestedFaults))]
     public partial bool IsExpanded { get; set; }
+
+    /// <summary>A queue with its MassTransit _error / _skipped queues nested under it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IfExpandable), nameof(ExpandTip))]
+    public partial bool HasNestedQueues { get; set; }
+
+    /// <summary>Messages waiting in the nested _error and _skipped queues, from the counts loaded so far.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NestedFaultText), nameof(HasNestedFaults))]
+    public partial long NestedFaults { get; set; }
+
+    /// <summary>Shown on a closed endpoint row, so failed messages under it are seen without opening it.</summary>
+    public bool HasNestedFaults => NestedFaults > 0 && !IsExpanded;
+
+    public string NestedFaultText => HasNestedFaults ? $"{Format(NestedFaults)} failed" : string.Empty;
+
+    public string ExpandTip => IsTopic ? "Show subscriptions" : "Show its _error and _skipped queues";
+
+    /// <summary>This row when it can open (a topic, or a queue with nested queues), otherwise null. Like <see cref="IfTopic"/>.</summary>
+    public EntityRowViewModel? IfExpandable => IsTopic || HasNestedQueues ? this : null;
 
     public string ChevronGlyph => IsExpanded ? "▾" : "▸";
 

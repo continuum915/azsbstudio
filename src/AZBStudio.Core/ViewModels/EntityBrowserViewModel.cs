@@ -27,8 +27,9 @@ public sealed record FilterPill(string Key, string Text);
 public sealed record RoleModeChoice(RoleMode Mode, string Label);
 
 /// <summary>
-/// The sidebar: a flat, virtualized list of topics (expandable to subscriptions) then queues,
-/// built from the cached index, with search, the connection's <see cref="EntityViewFilter"/>, chips as shortcuts
+/// The sidebar: one virtualized list built from the cached index. By default a tree of Topics and Queues
+/// sections grouped by name prefix (see the Tree part); otherwise a flat list of topics (expandable to
+/// subscriptions) then queues. With search, the connection's <see cref="EntityViewFilter"/>, chips as shortcuts
 /// into it, and "Recently removed".
 /// </summary>
 public sealed partial class EntityBrowserViewModel : ViewModelBase
@@ -67,7 +68,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         new(RoleMode.Only, "Only"),
     ];
 
-    /// <summary>The rows the list shows, in order.</summary>
+    /// <summary>The entity rows the list shows, in order (<see cref="Items"/> without section and group rows).</summary>
     public ObservableCollection<EntityRowViewModel> Rows { get; } = [];
 
     [ObservableProperty]
@@ -368,6 +369,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     partial void OnSearchTextChanged(string value)
     {
         _searchIgnoresFilter = false;
+        _closedWhileOpenAll.Clear();
         Rebuild();
     }
 
@@ -383,17 +385,10 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     [RelayCommand]
     private void ToggleExpand(EntityRowViewModel? row)
     {
-        if (row is not { IsTopic: true })
+        if (row is not null)
         {
-            return;
+            ToggleEntity(row);
         }
-
-        if (!_expandedTopics.Add(row.Name))
-        {
-            _expandedTopics.Remove(row.Name);
-        }
-
-        Rebuild();
     }
 
     /// <summary>
@@ -420,6 +415,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             else
             {
                 row = new EntityRowViewModel(entity);
+                row.PropertyChanged += OnRowChanged;
                 _rows[entity.Path] = row;
             }
 
@@ -428,6 +424,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
         foreach (var gone in _rows.Keys.Where(p => !keep.Contains(p)).ToList())
         {
+            _rows[gone].PropertyChanged -= OnRowChanged;
             _rows.Remove(gone);
         }
 
@@ -474,11 +471,12 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         }
 
         _pinned = path;
+        _revealTarget = path;
         Rebuild();
         if (!Rows.Contains(row))
         {
+            _revealTarget = path;
             SearchText = string.Empty;
-            Rebuild();
         }
 
         SelectedRow = row;
@@ -501,15 +499,22 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     {
         var selected = SelectedRow?.Path;
         var next = BuildRows();
+        var entities = next.OfType<EntityRowViewModel>().ToList();
+
+        Items.Clear();
+        foreach (var row in next)
+        {
+            Items.Add(row);
+        }
 
         Rows.Clear();
-        foreach (var row in next)
+        foreach (var row in entities)
         {
             Rows.Add(row);
         }
 
         ShownCount = _rows.Values.Count(r => !r.IsRemoved && Passes(r));
-        SelectedRow = selected is { } p && _rows.TryGetValue(p, out var keep) && next.Contains(keep) ? keep : null;
+        SelectedRow = selected is { } p && _rows.TryGetValue(p, out var keep) && entities.Contains(keep) ? keep : null;
         RowsRebuilt?.Invoke(this, EventArgs.Empty);
     }
 
@@ -524,13 +529,14 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         return passes || row.Path == _pinned;
     }
 
-    private List<EntityRowViewModel> BuildRows()
+    private List<SidebarRow> BuildRows()
     {
         var filteredOut = 0;
         try
         {
             if (_removedView)
             {
+                _openAll = false;
                 return Flat(_rows.Values
                     .Where(r => r.IsRemoved && MatchesSearch(r))
                     .OrderByDescending(r => r.RemovedAt));
@@ -540,6 +546,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             {
                 var hits = _index.SearchHits(SearchText);
                 var result = new List<EntityRowViewModel>();
+                var hints = new Dictionary<EntityRowViewModel, string?>();
                 foreach (var hit in hits)
                 {
                     if (!_rows.TryGetValue(hit.Path, out var row))
@@ -549,7 +556,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
                     if (Listed(row) || _searchIgnoresFilter)
                     {
-                        row.MatchHint = hit.Hint;
+                        hints[row] = hit.Hint;
                         result.Add(row);
                     }
                     else
@@ -558,11 +565,35 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                     }
                 }
 
+                if (IsTreeView)
+                {
+                    var found = result.ToHashSet();
+                    var tree = BuildTree(_rows.Values.Where(r => !r.Entity.Hidden).ToList(), found.Contains, openAll: true, keepHints: true);
+                    foreach (var row in tree.OfType<EntityRowViewModel>())
+                    {
+                        row.MatchHint = hints.GetValueOrDefault(row);
+                    }
+
+                    return tree;
+                }
+
+                _openAll = false;
+                foreach (var row in result)
+                {
+                    row.MatchHint = hints[row];
+                }
+
                 return Flat(result, keepHints: true);
             }
 
             var visible = _rows.Values.Where(r => !r.Entity.Hidden).ToList();
 
+            if (IsTreeView)
+            {
+                return BuildTree(visible, Listed, openAll: ViewFilter.HasStateFilter, keepHints: false);
+            }
+
+            _openAll = false;
             if (ViewFilter.HasStateFilter)
             {
                 return Flat(visible.Where(Listed).OrderBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase));
@@ -570,7 +601,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
 
             // Tree: topics (with expanded subscriptions), then queues. A topic that is filtered out but has
             // subscriptions that aren't is still listed, greyed, so they have somewhere to sit.
-            var list = new List<EntityRowViewModel>();
+            var list = new List<SidebarRow>();
             var subs = visible.Where(r => r.IsSubscription && Listed(r)).ToLookup(r => r.Path.Topic!, StringComparer.Ordinal);
             foreach (var topic in visible.Where(r => r.IsTopic).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
@@ -584,6 +615,8 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                 topic.IsContext = !listed;
                 topic.IsExpanded = _expandedTopics.Contains(topic.Name);
                 topic.ShowFullPath = false;
+                topic.TreeLabel = null;
+                topic.Depth = 0;
                 topic.MatchHint = null;
                 list.Add(topic);
                 if (topic.IsExpanded)
@@ -592,6 +625,8 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                     {
                         sub.IsContext = false;
                         sub.ShowFullPath = false;
+                        sub.TreeLabel = null;
+                        sub.Depth = 1;
                         sub.MatchHint = null;
                         list.Add(sub);
                     }
@@ -602,6 +637,9 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             {
                 queue.IsContext = false;
                 queue.ShowFullPath = false;
+                queue.TreeLabel = null;
+                queue.Depth = 0;
+                queue.HasNestedQueues = false;
                 queue.MatchHint = null;
                 list.Add(queue);
             }
@@ -712,12 +750,15 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     private bool MatchesSearch(EntityRowViewModel row) =>
         string.IsNullOrWhiteSpace(SearchText) || row.FullPath.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private static List<EntityRowViewModel> Flat(IEnumerable<EntityRowViewModel> rows, bool keepHints = false)
+    private static List<SidebarRow> Flat(IEnumerable<EntityRowViewModel> rows, bool keepHints = false)
     {
-        var list = rows.ToList();
-        foreach (var row in list)
+        var list = rows.ToList<SidebarRow>();
+        foreach (var row in list.Cast<EntityRowViewModel>())
         {
             row.ShowFullPath = true;
+            row.TreeLabel = null;
+            row.Depth = 0;
+            row.HasNestedQueues = false;
             row.IsContext = false;
             if (!keepHints)
             {
