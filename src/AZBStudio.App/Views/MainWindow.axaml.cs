@@ -48,6 +48,20 @@ public partial class MainWindow : Window
             }
         };
 
+        // Right opens the selected group, topic or endpoint queue, Left closes it; Enter or Space toggles a group.
+        EntityList.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            var row = EntityList.SelectedItem as SidebarRow;
+            e.Handled = e.Key switch
+            {
+                Key.Right => viewModel.Browser.Open(row),
+                Key.Left => viewModel.Browser.Close(row),
+                Key.Enter or Key.Space when row is GroupRowViewModel group => viewModel.Browser.ToggleGroupCommand.CanExecute(group)
+                    && Toggle(viewModel.Browser, group),
+                _ => false,
+            };
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
         // Restore the sidebar width the user last dragged it to.
         _uiSettings = UiSettings.Load(AppPaths.UiSettingsFile);
         if (_uiSettings.SidebarWidth is double width && double.IsFinite(width))
@@ -58,6 +72,12 @@ public partial class MainWindow : Window
 
         Activated += (_, _) => viewModel.IsWindowActive = true;
         Deactivated += (_, _) => viewModel.IsWindowActive = false;
+    }
+
+    private static bool Toggle(EntityBrowserViewModel browser, GroupRowViewModel group)
+    {
+        browser.ToggleGroupCommand.Execute(group);
+        return true;
     }
 
     protected override async void OnOpened(EventArgs e)

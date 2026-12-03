@@ -3,6 +3,7 @@ using AZBStudio.Core.Cache;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
+using AZBStudio.Core.Navigation;
 using AZBStudio.Core.Profiles;
 using AZBStudio.Core.Routing;
 using AZBStudio.Core.Scheduling;
@@ -29,6 +30,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly ISendTemplateStore? _templates;
     private readonly IScheduledLog? _scheduledLog;
     private readonly IViewFilterStore _viewFilters;
+    private readonly ISidebarLayoutStore _layouts;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -44,10 +46,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IEmulatorControl? emulator = null,
         ISendTemplateStore? templates = null,
         IScheduledLog? scheduledLog = null,
-        IViewFilterStore? viewFilters = null)
+        IViewFilterStore? viewFilters = null,
+        ISidebarLayoutStore? sidebarLayouts = null)
     {
         _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
+        _layouts = sidebarLayouts ?? new InMemorySidebarLayoutStore();
         Browser.ViewFilterChanged += (_, _) => _ = OnViewFilterChangedAsync();
+        Browser.LayoutChanged += (_, _) => _ = OnLayoutChangedAsync();
         _templates = templates;
         _scheduledLog = scheduledLog;
         _profileStore = profileStore;
@@ -421,6 +426,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await _viewFilters.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+        await _layouts.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
 
         if (ReferenceEquals(ActiveProfile, profile))
         {
@@ -475,6 +481,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         try
         {
             await LoadViewFilterAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            await LoadLayoutAsync(profile.Id, cancellationToken).ConfigureAwait(true);
 
             // Show the last-known entity list at once; the sync below reconciles it.
             var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);

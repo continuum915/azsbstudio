@@ -234,6 +234,44 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
+  <!-- Name-prefix group rows and section headers in the sidebar tree: the whole row opens and closes it -->
+  <Style Selector="Button.grouprow">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.grouprow:pointerover /template/ ContentPresenter, Button.grouprow:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.grouprow TextBlock.glyph">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.grouprow TextBlock.gname">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.grouprow TextBlock.gcount">
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="FontFeatures" Value="+tnum" />
+  </Style>
+  <Style Selector="Button.grouprow.section TextBlock.gname">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="LetterSpacing" Value="0.6" />
+  </Style>
+  <!-- Failed messages waiting in a closed endpoint's _error/_skipped queues -->
+  <Style Selector="Border.tag.fail"><Setter Property="Background" Value="{DynamicResource ErrSoft}" /></Style>
+  <Style Selector="Border.tag.fail > TextBlock"><Setter Property="Foreground" Value="{DynamicResource Err}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+
   <!-- Filter chips -->
   <Style Selector="ListBox.chips">
     <Setter Property="Background" Value="Transparent" />
