@@ -145,9 +145,33 @@ public sealed class EntityMenuTests : IDisposable
         Assert.Equal(["audit", "events/subscriptions/audit"], _dialogs.Copied);
     }
 
-    private static async Task WaitAsync(Func<bool> done)
+    [Fact]
+    public async Task Message_lists_show_when_they_were_read()
     {
-        for (var i = 0; i < 100 && !done(); i++)
+        var vm = await ConnectedAsync();
+        vm.PeekMessagesCommand.Execute(Row(vm, EntityPath.Queue("orders")));
+        await WaitAsync(() => vm.Detail?.Messages?.IsLoaded == true);
+
+        Assert.NotNull(vm.Detail!.Messages!.PeekedAt);
+        Assert.StartsWith("Peeked ", vm.Detail.Messages.PeekedAtText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Not_found_while_counting_marks_the_row_removed_and_says_so()
+    {
+        var vm = await ConnectedAsync();
+        var row = Row(vm, EntityPath.Queue("billing"));
+        _connections.Entities.CountsNotFound.Add(row.Path);
+
+        vm.RowShown(row);
+        await WaitAsync(() => row.IsRemoved && vm.StatusMessage is not null, tries: 300);
+
+        Assert.Equal("billing no longer exists, so it's marked removed.", vm.StatusMessage);
+    }
+
+    private static async Task WaitAsync(Func<bool> done, int tries = 100)
+    {
+        for (var i = 0; i < tries && !done(); i++)
         {
             await Task.Delay(10, TestContext.Current.CancellationToken);
         }

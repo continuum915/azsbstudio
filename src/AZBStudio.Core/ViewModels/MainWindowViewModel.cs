@@ -823,10 +823,13 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         {
             await _cache.MarkRemovedAsync(profile.Id, path, DateTimeOffset.UtcNow).ConfigureAwait(true);
             Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
+            StatusMessage = $"{path} no longer exists, so it's marked removed.";
         }
-#pragma warning disable CA1031 // async void event handler.
-        catch (Exception)
+#pragma warning disable CA1031 // async void event handler: report rather than crash.
+        catch (Exception ex)
         {
+            System.Diagnostics.Trace.WriteLine($"Marking {path} removed failed: {ex}");
+            StatusMessage = $"{path} no longer exists, but it couldn't be marked removed. {ErrorMessages.Describe(ex, profile)}";
         }
 #pragma warning restore CA1031
     }

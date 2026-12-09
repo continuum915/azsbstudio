@@ -213,8 +213,13 @@ internal sealed class FakeEntityManager(IEnumerable<EntityDescriptor> entities) 
         return All.FirstOrDefault(e => e.Path == path);
     }
 
+    /// <summary>Paths whose count fetch says the entity doesn't exist.</summary>
+    public HashSet<EntityPath> CountsNotFound { get; } = [];
+
     public Task<EntityRuntimeCounts> GetRuntimeCountsAsync(EntityPath path, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Counts.GetValueOrDefault(path) ?? new EntityRuntimeCounts(0, 0, 0, 0, DateTimeOffset.UtcNow));
+        CountsNotFound.Contains(path)
+            ? Task.FromException<EntityRuntimeCounts>(new InvalidOperationException($"The messaging entity {path} could not be found. (404)"))
+            : Task.FromResult(Counts.GetValueOrDefault(path) ?? new EntityRuntimeCounts(0, 0, 0, 0, DateTimeOffset.UtcNow));
 
     public Task<EntityDescriptor> CreateAsync(EntityDescriptor entity, CancellationToken cancellationToken = default)
     {
