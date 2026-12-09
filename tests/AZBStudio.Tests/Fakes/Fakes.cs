@@ -184,8 +184,26 @@ internal sealed class FakeEntityManager(IEnumerable<EntityDescriptor> entities) 
         }
     }
 
-    public Task<EntityDescriptor?> GetAsync(EntityPath path, CancellationToken cancellationToken = default) =>
-        Task.FromResult(All.FirstOrDefault(e => e.Path == path));
+    /// <summary>Paths whose get throws (a timeout or an auth error, not "not found").</summary>
+    public HashSet<EntityPath> FailingGets { get; } = [];
+
+    /// <summary>Awaited before a get returns, so a test can hold it in flight.</summary>
+    public Func<EntityPath, Task>? BeforeGet { get; set; }
+
+    public async Task<EntityDescriptor?> GetAsync(EntityPath path, CancellationToken cancellationToken = default)
+    {
+        if (BeforeGet is not null)
+        {
+            await BeforeGet(path);
+        }
+
+        if (FailingGets.Contains(path))
+        {
+            throw new TimeoutException($"Getting {path} timed out.");
+        }
+
+        return All.FirstOrDefault(e => e.Path == path);
+    }
 
     public Task<EntityRuntimeCounts> GetRuntimeCountsAsync(EntityPath path, CancellationToken cancellationToken = default) =>
         Task.FromResult(Counts.GetValueOrDefault(path) ?? new EntityRuntimeCounts(0, 0, 0, 0, DateTimeOffset.UtcNow));

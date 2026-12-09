@@ -84,7 +84,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// <summary>The selected entity's main pane, or null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
-    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand))]
+    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -249,7 +249,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
-        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand))]
+        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand),
+        nameof(RefreshEntityCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -559,7 +560,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsSyncing = true;
         try
         {
+            // Counts too, however fresh: they'd otherwise wait up to 20 seconds for the background refresh.
+            var counts = _counts?.ForceRefreshVisibleAsync(cancellationToken) ?? Task.CompletedTask;
             await SyncAsync(cancellationToken).ConfigureAwait(true);
+            await counts.ConfigureAwait(true);
         }
 #pragma warning disable CA1031
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -632,6 +636,109 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         OnPropertyChanged(nameof(SidebarFootText));
     }
 
+    private bool CanRefreshEntity(EntityRowViewModel? row) =>
+        ConnectedProfile is not null && (row ?? Detail?.Row) is { IsRemoved: false, IsRule: false };
+
+    /// <summary>
+    /// Re-reads one entity (right-click Refresh, Shift+F5, or ↻ in its header) without a full sync: its settings,
+    /// and a topic's subscriptions; then its counts, and the open pane's counts and loaded lists. With no row, the
+    /// open entity. A full sync started meanwhile wins: this refresh is then dropped. It never stops a full sync.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanRefreshEntity), AllowConcurrentExecutions = true)]
+    private async Task RefreshEntityAsync(EntityRowViewModel? row, CancellationToken cancellationToken)
+    {
+        row ??= Detail?.Row;
+        if (_connection is null || ConnectedProfile is not { } profile || row is null || row.IsRemoved || row.IsRule || row.IsRefreshing)
+        {
+            return;
+        }
+
+        var path = row.Path;
+        var generation = _syncGeneration;
+        bool Current() => generation == Volatile.Read(ref _syncGeneration) && ConnectedProfile?.Id == profile.Id;
+        row.IsRefreshing = true;
+        try
+        {
+            var outcome = await _sync.SyncOneAsync(profile.Id, _connection.Entities, path, Current, cancellationToken).ConfigureAwait(true);
+            if (outcome is null || !Current())
+            {
+                return; // A full sync or a profile switch superseded this refresh.
+            }
+
+            Browser.Load(outcome.Entities, outcome.Diff, outcome.Scope);
+
+            var tasks = new List<Task>();
+            if (Detail is { } detail && outcome.Scope(detail.Path))
+            {
+                if (outcome.Diff.Added.Contains(detail.Path))
+                {
+                    // It came back (a topic's refresh found a removed subscription again): the pane had no message tabs.
+                    Detail = null;
+                    OnSelectedRowChanged();
+                }
+                else if (!detail.Row.IsRemoved)
+                {
+                    if (outcome.Diff.Changed.Contains(detail.Path))
+                    {
+                        detail.SettingsChanged();
+                    }
+
+                    tasks.Add(detail.ReloadAsync(cancellationToken));
+                }
+            }
+
+            if (_counts is not null)
+            {
+                var inScope = Browser.AllRows.Where(r => outcome.Scope(r.Path) && r != Detail?.Row);
+                tasks.Add(_counts.RefreshAsync(inScope, cancellationToken));
+            }
+
+            await Task.WhenAll(tasks).ConfigureAwait(true);
+            StatusMessage = RefreshedText(path, outcome);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+#pragma warning disable CA1031 // Report the failure; the cache is unchanged.
+        catch (Exception ex)
+        {
+            StatusMessage = $"Couldn't refresh {path}. {ErrorMessages.Describe(ex, profile)}";
+        }
+#pragma warning restore CA1031
+        finally
+        {
+            row.IsRefreshing = false;
+        }
+    }
+
+    private static string RefreshedText(EntityPath path, EntityRefreshOutcome outcome)
+    {
+        var at = DateTimeOffset.Now.ToString("HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture);
+        if (!outcome.Exists)
+        {
+            return $"{path} no longer exists · {at}";
+        }
+
+        var diff = outcome.Diff;
+        var parts = new List<string>();
+        if (diff.Added.Count > 0)
+        {
+            parts.Add($"{diff.Added.Count} new");
+        }
+
+        if (diff.Changed.Count > 0)
+        {
+            parts.Add($"{diff.Changed.Count} changed");
+        }
+
+        if (diff.Removed.Count > 0)
+        {
+            parts.Add($"{diff.Removed.Count} removed");
+        }
+
+        return parts.Count == 0 ? $"Refreshed {path} · {at}" : $"Refreshed {path} · {string.Join(", ", parts)} · {at}";
+    }
+
     /// <summary>Clears this profile's entity cache and syncs from scratch.</summary>
     [RelayCommand(CanExecute = nameof(CanRefresh))]
     private async Task ClearCacheAsync(CancellationToken cancellationToken)
@@ -652,9 +759,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (row is null)
         {
             Detail = null;
+            RefreshEntityCommand.NotifyCanExecuteChanged();
             return;
         }
 
+        RefreshEntityCommand.NotifyCanExecuteChanged();
         if (Detail?.Row == row)
         {
             return;
