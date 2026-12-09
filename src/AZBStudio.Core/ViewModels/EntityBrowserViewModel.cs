@@ -394,9 +394,12 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     /// <summary>
     /// Replaces the data with a fresh cache snapshot in one update, keeping selection and expansion.
     /// Rows in <paramref name="diff"/>.Added are flagged "new", except on the first load into an empty
-    /// browser, where everything would be new and the flag says nothing.
+    /// browser, where everything would be new and the flag says nothing. The "new" flags change only when a
+    /// diff is passed, and then only for rows the diff covers: <paramref name="diffScope"/> for a diff of part
+    /// of the namespace (one entity's refresh), every row when it is null (a full sync). A load without a diff
+    /// (after an edit, say) keeps them as they are.
     /// </summary>
-    public void Load(IReadOnlyList<CachedEntity> entities, EntityCacheDiff? diff = null)
+    public void Load(IReadOnlyList<CachedEntity> entities, EntityCacheDiff? diff = null, Func<EntityPath, bool>? diffScope = null)
     {
         ArgumentNullException.ThrowIfNull(entities);
         var added = diff is null || _rows.Count == 0 ? [] : diff.Added.ToHashSet();
@@ -419,7 +422,10 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                 _rows[entity.Path] = row;
             }
 
-            row.IsNew = added.Contains(entity.Path);
+            if (diff is not null && (diffScope is null || diffScope(entity.Path)))
+            {
+                row.IsNew = added.Contains(entity.Path);
+            }
         }
 
         foreach (var gone in _rows.Keys.Where(p => !keep.Contains(p)).ToList())
