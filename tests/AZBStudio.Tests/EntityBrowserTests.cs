@@ -155,6 +155,60 @@ public class EntityBrowserTests
     }
 
     [Fact]
+    public void Load_without_a_diff_keeps_new_flags()
+    {
+        var browser = Build();
+        browser.Load(
+            [Cached(EntityPath.Queue("shipping"), new QueueSettings()), Cached(EntityPath.Queue("fresh"), new QueueSettings())],
+            new EntityCacheDiff([EntityPath.Queue("fresh")], [], []));
+
+        // An edit or recreate reloads the cache without a diff.
+        browser.Load([Cached(EntityPath.Queue("shipping"), new QueueSettings { MaxDeliveryCount = 3 }), Cached(EntityPath.Queue("fresh"), new QueueSettings())]);
+
+        Assert.True(browser.Find(EntityPath.Queue("fresh"))!.IsNew);
+        Assert.False(browser.Find(EntityPath.Queue("shipping"))!.IsNew);
+    }
+
+    [Fact]
+    public void A_full_sync_diff_clears_new_flags_it_does_not_repeat()
+    {
+        var browser = Build();
+        browser.Load(
+            [Cached(EntityPath.Queue("shipping"), new QueueSettings()), Cached(EntityPath.Queue("fresh"), new QueueSettings())],
+            new EntityCacheDiff([EntityPath.Queue("fresh")], [], []));
+
+        browser.Load(
+            [Cached(EntityPath.Queue("shipping"), new QueueSettings()), Cached(EntityPath.Queue("fresh"), new QueueSettings())],
+            EntityCacheDiff.Empty);
+
+        Assert.False(browser.Find(EntityPath.Queue("fresh"))!.IsNew);
+    }
+
+    [Fact]
+    public void A_scoped_diff_changes_new_flags_only_inside_its_scope()
+    {
+        var browser = Build();
+        IReadOnlyList<CachedEntity> all =
+        [
+            Cached(EntityPath.TopicPath("orders"), new TopicSettings()),
+            Cached(EntityPath.SubscriptionPath("orders", "audit"), new SubscriptionSettings()),
+            Cached(EntityPath.SubscriptionPath("orders", "late"), new SubscriptionSettings()),
+            Cached(EntityPath.Queue("fresh"), new QueueSettings()),
+        ];
+        browser.Load(all, new EntityCacheDiff([EntityPath.Queue("fresh")], [], []));
+
+        // Refreshing topic "orders" finds a new subscription; the queue outside the scope keeps its flag.
+        browser.Load(
+            all,
+            new EntityCacheDiff([EntityPath.SubscriptionPath("orders", "late")], [], []),
+            p => p.Name == "orders" || p.Topic == "orders");
+
+        Assert.True(browser.Find(EntityPath.Queue("fresh"))!.IsNew);
+        Assert.True(browser.Find(EntityPath.SubscriptionPath("orders", "late"))!.IsNew);
+        Assert.False(browser.Find(EntityPath.SubscriptionPath("orders", "audit"))!.IsNew);
+    }
+
+    [Fact]
     public void First_load_into_an_empty_browser_flags_nothing_new()
     {
         var browser = new EntityBrowserViewModel();
