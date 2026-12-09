@@ -17,6 +17,8 @@
                          FormatString="0" MinWidth="120" ClipValueToMinMax="True" VerticalAlignment="Center"
                          ToolTip.Tip="How many messages Peek and each Load more read. Type any number up to 50,000." />
           <TextBlock Classes="muted small" Text="at a time" VerticalAlignment="Center" />
+          <TextBlock Classes="muted small" Text="{Binding PeekedAtText}" VerticalAlignment="Center" Margin="6,0,0,0"
+                     ToolTip.Tip="When this list was read. Peek, or Refresh on the entity, reads it again." />
         </StackPanel>
         <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"
                 ToolTip.Tip="Lock up to 10 messages so you can complete, abandon or dead-letter them" />

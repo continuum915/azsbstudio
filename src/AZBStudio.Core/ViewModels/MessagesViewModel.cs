@@ -298,6 +298,16 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(LoadedText))]
     public partial bool IsLoadingMore { get; set; }
 
+    /// <summary>When the list was last read from the namespace (a peek, a receive, a reload after a change).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PeekedAtText))]
+    public partial DateTimeOffset? PeekedAt { get; set; }
+
+    /// <summary>"Peeked 12:01:30", next to Peek, so a list left open shows how old it is.</summary>
+    public string PeekedAtText => PeekedAt is { } at
+        ? $"Peeked {at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}"
+        : string.Empty;
+
     /// <summary>"150 of 1,234 loaded", shown under the list.</summary>
     public string LoadedText
     {
@@ -967,6 +977,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     private void Replace(IReadOnlyList<ServiceBusMessageView> page)
     {
+        PeekedAt = DateTimeOffset.Now;
         foreach (var m in _all)
         {
             m.PropertyChanged -= OnRowChanged;
