@@ -49,6 +49,14 @@ internal sealed class FakeDialogService : IDialogService
         return Task.CompletedTask;
     }
 
+    public List<string> Copied { get; } = [];
+
+    public Task CopyTextAsync(string text)
+    {
+        Copied.Add(text);
+        return Task.CompletedTask;
+    }
+
     public Task EditProfileAsync(ProfileEditorViewModel editor) => OnEditProfile?.Invoke(editor) ?? Task.CompletedTask;
 
     public Task EditEntityAsync(EntityEditorViewModel editor) => OnEditEntity?.Invoke(editor) ?? Task.CompletedTask;

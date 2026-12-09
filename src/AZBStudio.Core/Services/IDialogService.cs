@@ -28,6 +28,9 @@ public interface IDialogService
     /// <summary>Asks for a line of text, e.g. a template name. Returns null when cancelled.</summary>
     Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText);
 
+    /// <summary>Puts text on the clipboard.</summary>
+    Task CopyTextAsync(string text) => Task.CompletedTask;
+
     /// <summary>Shows the edit-and-resubmit editor modally. Check <see cref="MessageEditorViewModel.Saved"/> afterwards.</summary>
     Task EditMessageAsync(MessageEditorViewModel editor);
 }
