@@ -55,6 +55,20 @@ public sealed class RuntimeCountsLoader : IDisposable
     /// <summary>Re-fetches stale counts for every visible row (the background refresh).</summary>
     public Task RefreshVisibleAsync(CancellationToken cancellationToken = default) => LoadAsync(force: false, cancellationToken);
 
+    /// <summary>Re-fetches counts for every visible row, however fresh (F5).</summary>
+    public Task ForceRefreshVisibleAsync(CancellationToken cancellationToken = default) => LoadAsync(force: true, cancellationToken);
+
+    /// <summary>
+    /// Re-fetches counts for these rows now, on screen or not (an entity's refresh), under the same limit on
+    /// requests in flight and the same back-off as the background refresh. Rows already being fetched are left to it.
+    /// </summary>
+    public Task RefreshAsync(IEnumerable<EntityRowViewModel> rows, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var due = rows.Where(r => r.HasCounts && !r.IsRemoved && !_inFlight.Contains(r)).Distinct().ToList();
+        return Task.WhenAll(due.Select(row => FetchOneAsync(row, requireVisible: false, cancellationToken)));
+    }
+
     private void Schedule()
     {
         _debounceCts.Cancel();
@@ -83,10 +97,10 @@ public sealed class RuntimeCountsLoader : IDisposable
         var due = _visible
             .Where(r => !_inFlight.Contains(r) && (force || r.Counts is null || now - r.Counts.FetchedAt > _staleAfter))
             .ToList();
-        await Task.WhenAll(due.Select(row => FetchOneAsync(row, cancellationToken))).ConfigureAwait(true);
+        await Task.WhenAll(due.Select(row => FetchOneAsync(row, requireVisible: true, cancellationToken))).ConfigureAwait(true);
     }
 
-    private async Task FetchOneAsync(EntityRowViewModel row, CancellationToken cancellationToken)
+    private async Task FetchOneAsync(EntityRowViewModel row, bool requireVisible, CancellationToken cancellationToken)
     {
         _inFlight.Add(row);
         try
@@ -94,7 +108,7 @@ public sealed class RuntimeCountsLoader : IDisposable
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(true);
             try
             {
-                if (!_visible.Contains(row))
+                if (requireVisible && !_visible.Contains(row))
                 {
                     return;
                 }

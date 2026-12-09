@@ -7,6 +7,12 @@ namespace AZBStudio.Core.Cache;
 /// <summary>Result of a background sync: the cache contents afterwards and what changed.</summary>
 public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, IReadOnlyList<string> FailedTopics, SyncStats Stats);
 
+/// <summary>
+/// Result of refreshing one entity: the cache contents afterwards, what changed, and which paths the refresh
+/// looked at (the diff says nothing about paths outside <see cref="Scope"/>).
+/// </summary>
+public sealed record EntityRefreshOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, Func<EntityPath, bool> Scope, bool Exists);
+
 /// <summary>How long a sync took and what it found.</summary>
 /// <param name="ListElapsed">Time until every queue and topic was listed.</param>
 /// <param name="Requests">Subscription listings plus rule fetches (queue and topic pages are not counted).</param>
@@ -94,6 +100,84 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
             clock.Elapsed);
         Trace.WriteLine($"Sync: {stats.Describe()}");
         return new SyncOutcome(all, diff, run.FailedTopics, stats);
+    }
+
+    /// <summary>
+    /// Re-reads one queue, topic or subscription and reconciles just that part of the cache. A topic brings its
+    /// subscriptions (with their rules), so ones added or deleted elsewhere show up; the rest of the tree is left
+    /// alone. An entity is marked removed only when the namespace says it doesn't exist (a null from
+    /// <see cref="IEntityManager.GetAsync"/>): any other failure throws and changes nothing. When a deleted topic
+    /// is refreshed, its subscriptions are marked removed with it.
+    /// </summary>
+    /// <param name="isCurrent">
+    /// Checked just before the cache is written; returning false (a full sync started meanwhile) discards the
+    /// refresh and the method returns null.
+    /// </param>
+    public async Task<EntityRefreshOutcome?> SyncOneAsync(
+        Guid profileId,
+        IEntityManager entities,
+        EntityPath path,
+        Func<bool>? isCurrent = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        if (path.Kind is not (EntityKind.Queue or EntityKind.Topic or EntityKind.Subscription))
+        {
+            throw new ArgumentException($"{path.Kind} entities are refreshed with their subscription.", nameof(path));
+        }
+
+        var entity = await entities.GetAsync(path, cancellationToken).ConfigureAwait(false);
+        var current = new List<EntityDescriptor>();
+        if (entity is not null)
+        {
+            current.Add(entity);
+        }
+
+        Func<EntityPath, bool> scope = p => p == path;
+        if (path.Kind == EntityKind.Topic)
+        {
+            // Rules live inside their subscription's settings, so only subscriptions are in scope.
+            var topic = path.Name;
+            scope = p => p == path || (p.Kind == EntityKind.Subscription && string.Equals(p.Topic, topic, StringComparison.Ordinal));
+            if (entity is not null)
+            {
+                current.AddRange(await ListSubscriptionsWithRulesAsync(entities, topic, cancellationToken).ConfigureAwait(false));
+            }
+        }
+
+        if (isCurrent is not null && !isCurrent())
+        {
+            return null;
+        }
+
+        var diff = await cache.ReconcileAsync(profileId, current, scope, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        var all = await cache.LoadAsync(profileId, cancellationToken).ConfigureAwait(false);
+        return new EntityRefreshOutcome(all, diff, scope, entity is not null);
+    }
+
+    /// <summary>A topic's subscriptions, each with its rules fetched in parallel (as a full sync does).</summary>
+    private static async Task<EntityDescriptor[]> ListSubscriptionsWithRulesAsync(IEntityManager entities, string topic, CancellationToken cancellationToken)
+    {
+        var subs = new List<EntityDescriptor>();
+        await foreach (var sub in entities.ListSubscriptionsAsync(topic, includeRules: false, cancellationToken).ConfigureAwait(false))
+        {
+            subs.Add(sub);
+        }
+
+        using var gate = new SemaphoreSlim(RequestConcurrency);
+        return await Task.WhenAll(subs.Select(async sub =>
+        {
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var rules = await entities.GetRulesAsync(topic, sub.Path.Name, cancellationToken).ConfigureAwait(false);
+                return sub.Settings is SubscriptionSettings settings ? EntityDescriptor.From(sub.Path, settings with { Rules = rules }) : sub;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        })).ConfigureAwait(false);
     }
 
     /// <summary>State for one sync. Lists are guarded by <see cref="_lock"/>.</summary>

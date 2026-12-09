@@ -46,6 +46,33 @@ public class RuntimeCountsLoaderTests
     }
 
     [Fact]
+    public async Task Forced_refresh_fetches_fresh_and_off_screen_rows()
+    {
+        var calls = 0;
+        using var loader = new RuntimeCountsLoader(
+            (_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult(new EntityRuntimeCounts(calls, 0, 0, 0, DateTimeOffset.UtcNow));
+            },
+            debounce: TimeSpan.FromHours(1));
+        var shown = new EntityRowViewModel(EntityPath.Queue("shown"));
+        var offScreen = new EntityRowViewModel(EntityPath.Queue("off-screen"));
+        loader.RowShown(shown);
+        await loader.RefreshVisibleAsync(TestContext.Current.CancellationToken);
+
+        await loader.RefreshVisibleAsync(TestContext.Current.CancellationToken); // still fresh: no fetch
+        Assert.Equal(1, calls);
+
+        await loader.ForceRefreshVisibleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, calls);
+
+        await loader.RefreshAsync([offScreen, new EntityRowViewModel(EntityPath.TopicPath("t"))], TestContext.Current.CancellationToken);
+        Assert.Equal(3, calls);
+        Assert.NotNull(offScreen.Counts);
+    }
+
+    [Fact]
     public async Task Not_found_raises_an_event()
     {
         using var loader = new RuntimeCountsLoader(

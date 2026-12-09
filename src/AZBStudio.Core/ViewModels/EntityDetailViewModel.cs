@@ -83,7 +83,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         Tabs = BuildTabs(row.Kind);
         SelectedTab = Tabs[0];
         Settings = BuildSettings(row.Settings);
-        Rules = (row.Settings as SubscriptionSettings)?.Rules.Select(r => new RuleRow(r)).ToList() ?? [];
+        Rules = BuildRules(row.Settings);
         Crumbs = row.Kind == EntityKind.Subscription
             ? [new Crumb(row.Path.Topic!, EntityPath.TopicPath(row.Path.Topic!)), new Crumb("subscriptions", null)]
             : [new Crumb(row.KindName + "s", null)];
@@ -182,9 +182,44 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
 
     public bool IsSettingsTab => SelectedTab.Tab == EntityTab.Settings;
 
-    public IReadOnlyList<SettingRow> Settings { get; }
+    [ObservableProperty]
+    public partial IReadOnlyList<SettingRow> Settings { get; private set; }
 
-    public IReadOnlyList<RuleRow> Rules { get; }
+    [ObservableProperty]
+    public partial IReadOnlyList<RuleRow> Rules { get; private set; }
+
+    /// <summary>
+    /// Shows settings re-read from the namespace (the row's entity changed) in place, so the selected tab, peeked
+    /// messages and anything typed in "Routing &amp; send" stay as they are.
+    /// </summary>
+    public void SettingsChanged()
+    {
+        Settings = BuildSettings(Row.Settings);
+        Rules = BuildRules(Row.Settings);
+    }
+
+    /// <summary>Reads the pane's data again after a refresh: the header counts, and lists already loaded.</summary>
+    public Task ReloadAsync(CancellationToken cancellationToken = default)
+    {
+        var tasks = new List<Task> { RefreshStatsAsync(cancellationToken) };
+        foreach (var list in new[] { Messages, DeadLetters })
+        {
+            if (list is { IsLoaded: true } && list.PeekCommand.CanExecute(null))
+            {
+                tasks.Add(list.PeekCommand.ExecuteAsync(null));
+            }
+        }
+
+        if (Scheduled is { IsLoaded: true } scheduled && scheduled.RefreshCommand.CanExecute(null))
+        {
+            tasks.Add(scheduled.RefreshCommand.ExecuteAsync(null));
+        }
+
+        return Task.WhenAll(tasks);
+    }
+
+    private static List<RuleRow> BuildRules(EntitySettings? settings) =>
+        (settings as SubscriptionSettings)?.Rules.Select(r => new RuleRow(r)).ToList() ?? [];
 
     public bool HasStats => Row.HasCounts;
 

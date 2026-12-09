@@ -58,7 +58,9 @@
             <TextBlock Text="{Binding Row.Counts.TransferDeadLetter, FallbackValue='–'}" FontSize="16" FontWeight="SemiBold" />
             <TextBlock Text="Transfer DLQ" Classes="muted small" />
           </StackPanel>
-          <Button Classes="btn ghost sm" Content="↻" ToolTip.Tip="Refresh counts" Command="{Binding RefreshStatsCommand}" VerticalAlignment="Center" />
+          <Button Classes="btn ghost sm" Content="↻" ToolTip.Tip="Refresh this entity: settings, counts and loaded messages (Shift+F5)"
+                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RefreshEntityCommand, FallbackValue={x:Null}}" CommandParameter="{Binding Row}"
+                  VerticalAlignment="Center" />
         </WrapPanel>
         <TextBlock Text="{Binding StatsError}" Foreground="{DynamicResource Err}" Classes="small"
                    IsVisible="{Binding StatsError, Converter={x:Static ObjectConverters.IsNotNull}}" />

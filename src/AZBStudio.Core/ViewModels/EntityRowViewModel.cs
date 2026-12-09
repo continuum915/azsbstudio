@@ -74,6 +74,10 @@ public sealed partial class EntityRowViewModel : SidebarRow
     /// <summary>Left indent in the tree; none in flat lists.</summary>
     public override double Indent => ShowFullPath ? 0 : base.Indent;
 
+    /// <summary>True while this one entity is being re-read (right-click Refresh or Shift+F5).</summary>
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ChevronGlyph), nameof(NestedFaultText), nameof(HasNestedFaults))]
     public partial bool IsExpanded { get; set; }

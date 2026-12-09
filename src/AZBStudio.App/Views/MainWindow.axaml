@@ -27,6 +27,7 @@
 
   <Window.KeyBindings>
     <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
+    <KeyBinding Gesture="Shift+F5" Command="{Binding RefreshEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}" />
   </Window.KeyBindings>
 
   <DockPanel>
@@ -214,7 +215,7 @@
                 ToolTip.Tip="Active, dead-letter and scheduled counts for every queue, subscription and topic, refreshed on a timer" />
 
         <TextBlock Grid.Column="5" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
-        <Button Grid.Column="6" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh (F5)">
+        <Button Grid.Column="6" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh everything (F5). Shift+F5 or right-click refreshes one entity.">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="↻" />
             <TextBlock Text="Refresh" />
@@ -347,6 +348,9 @@
             <!-- One menu for the whole list (not one per row, which would slow scrolling); right-click selects the row first. -->
             <ListBox.ContextMenu>
               <ContextMenu IsVisible="{Binding Browser.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <MenuItem Header="Refresh" InputGesture="Shift+F5" Command="{Binding RefreshEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <Separator IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <MenuItem Header="Open all below" Command="{Binding Browser.ExpandBelowCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
                           IsVisible="{Binding Browser.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <MenuItem Header="Close all below" Command="{Binding Browser.CollapseBelowCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
@@ -396,6 +400,7 @@
                     </Border>
                     <TextBlock Grid.Column="2" Classes="tname" Text="{Binding DisplayName}" ToolTip.Tip="{Binding FullPath}" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                      <TextBlock Classes="muted small" Text="↻" Margin="0,0,4,0" IsVisible="{Binding IsRefreshing}" ToolTip.Tip="Refreshing…" />
                       <ContentPresenter Content="{Binding IfTagged}" VerticalAlignment="Center">
                         <ContentPresenter.ContentTemplate>
                           <DataTemplate x:DataType="vm:EntityRowViewModel">
