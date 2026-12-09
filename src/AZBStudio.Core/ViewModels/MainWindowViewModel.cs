@@ -670,13 +670,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             var tasks = new List<Task>();
             if (Detail is { } detail && outcome.Scope(detail.Path))
             {
-                if (outcome.Diff.Changed.Contains(detail.Path) || outcome.Diff.Added.Contains(detail.Path))
+                if (outcome.Diff.Added.Contains(detail.Path))
                 {
-                    detail.SettingsChanged();
+                    // It came back (a topic's refresh found a removed subscription again): the pane had no message tabs.
+                    Detail = null;
+                    OnSelectedRowChanged();
                 }
-
-                if (!detail.Row.IsRemoved)
+                else if (!detail.Row.IsRemoved)
                 {
+                    if (outcome.Diff.Changed.Contains(detail.Path))
+                    {
+                        detail.SettingsChanged();
+                    }
+
                     tasks.Add(detail.ReloadAsync(cancellationToken));
                 }
             }
