@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using AZBStudio.App.Views;
 using AZBStudio.Core.Services;
@@ -25,6 +26,14 @@ internal sealed class DialogService : IDialogService
         {
             var dialog = new ConfirmWindow(title, message, "OK", null);
             await dialog.ShowDialog<bool>(owner);
+        }
+    }
+
+    public async Task CopyTextAsync(string text)
+    {
+        if (Owner?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
         }
     }
 

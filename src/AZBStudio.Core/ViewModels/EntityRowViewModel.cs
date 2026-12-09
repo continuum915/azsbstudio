@@ -22,7 +22,7 @@ public sealed partial class EntityRowViewModel : SidebarRow
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Settings), nameof(FilterTag), nameof(HasFilterTag), nameof(ForwardTarget), nameof(HasForward),
-        nameof(IsRemoved), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
+        nameof(IsRemoved), nameof(HoldsMessages), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
     public partial CachedEntity Entity { get; set; }
 
     public EntityPath Path => Entity.Path;
@@ -242,6 +242,9 @@ public sealed partial class EntityRowViewModel : SidebarRow
 
     /// <summary>Whether live counts apply: topics and rules have no message counts of their own.</summary>
     public bool HasCounts => IsQueue || IsSubscription;
+
+    /// <summary>A queue or subscription that still exists: it has messages to peek or purge.</summary>
+    public bool HoldsMessages => HasCounts && !IsRemoved;
 
     /// <summary>Routing problems on this entity (broken forward, no rules…), for the sidebar badge.</summary>
     [ObservableProperty]

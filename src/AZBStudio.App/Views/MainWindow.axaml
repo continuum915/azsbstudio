@@ -349,7 +349,29 @@
             <ListBox.ContextMenu>
               <ContextMenu IsVisible="{Binding Browser.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <MenuItem Header="Refresh" InputGesture="Shift+F5" Command="{Binding RefreshEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Peek messages" Command="{Binding PeekMessagesCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
+                <MenuItem Header="Open dead-letter" Command="{Binding OpenDeadLetterCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
+                <MenuItem Header="Send…" Command="{Binding SendToCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <Separator IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Edit…" Command="{Binding EditEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="New subscription…" Command="{Binding NewEntityCommand}" CommandParameter="subscription"
+                          IsVisible="{Binding Browser.SelectedRow.IsTopic, FallbackValue=False}" />
+                <MenuItem Header="Purge…" Command="{Binding PurgeMessagesCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
+                <MenuItem Header="Delete…" Command="{Binding DeleteEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Recreate" Command="{Binding RecreateCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <Separator IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <MenuItem Header="Copy name" Command="{Binding CopyNameCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <MenuItem Header="Copy path" Command="{Binding CopyPathCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsSubscription, FallbackValue=False}" />
                 <Separator IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <MenuItem Header="Open all below" Command="{Binding Browser.ExpandBelowCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
                           IsVisible="{Binding Browser.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />

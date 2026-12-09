@@ -124,15 +124,66 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         }
     }
 
+    /// <summary>Set while a tab is opened for something other than reading it (a purge), so it isn't peeked first.</summary>
+    private bool _noAutoPeek;
+
+    /// <summary>Switches to a tab; a message list that's already open is peeked again.</summary>
+    public void OpenTab(EntityTab tab)
+    {
+        if (Tabs.FirstOrDefault(t => t.Tab == tab) is not { } item)
+        {
+            return;
+        }
+
+        var wasOpen = SelectedTab == item;
+        SelectedTab = item;
+        if (wasOpen && ListFor(tab) is { IsLoaded: true } list && list.PeekCommand.CanExecute(null))
+        {
+            _ = list.PeekCommand.ExecuteAsync(null);
+        }
+    }
+
+    /// <summary>Purges the active messages on the Messages tab, so its progress, Stop button and result show there.</summary>
+    public async Task PurgeAsync()
+    {
+        if (Messages is null || Tabs.FirstOrDefault(t => t.Tab == EntityTab.Messages) is not { } tab)
+        {
+            return;
+        }
+
+        _noAutoPeek = true;
+        try
+        {
+            SelectedTab = tab;
+        }
+        finally
+        {
+            _noAutoPeek = false;
+        }
+
+        if (Messages.PurgeCommand.CanExecute(null))
+        {
+            await Messages.PurgeCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+
+        // Cancelled at the confirm: show the list as opening the tab would.
+        if (!Messages.IsLoaded && Messages.PeekCommand.CanExecute(null))
+        {
+            await Messages.PeekCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+    }
+
+    private MessagesViewModel? ListFor(EntityTab tab) => tab switch
+    {
+        EntityTab.Messages => Messages,
+        EntityTab.DeadLetter => DeadLetters,
+        _ => null,
+    };
+
     partial void OnSelectedTabChanged(TabItem value)
     {
         // Peek lazily the first time a message tab opens.
-        var list = value.Tab switch
-        {
-            EntityTab.Messages => Messages,
-            EntityTab.DeadLetter => DeadLetters,
-            _ => null,
-        };
+        var list = _noAutoPeek ? null : ListFor(value.Tab);
         if (list is { IsLoaded: false } && list.PeekCommand.CanExecute(null))
         {
             _ = list.PeekCommand.ExecuteAsync(null);

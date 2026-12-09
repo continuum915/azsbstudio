@@ -84,7 +84,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// <summary>The selected entity's main pane, or null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
-    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand))]
+    [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand),
+        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -250,7 +251,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
         nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand),
-        nameof(RefreshEntityCommand))]
+        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -753,17 +754,31 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await RefreshAsync(cancellationToken).ConfigureAwait(true);
     }
 
+    /// <summary>Commands bound to the selected row (the sidebar menu, Shift+F5) check it again.</summary>
+    private void NotifyRowCommands()
+    {
+        IRelayCommand[] commands =
+        [
+            RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand,
+        ];
+        foreach (var command in commands)
+        {
+            command.NotifyCanExecuteChanged();
+        }
+    }
+
     private void OnSelectedRowChanged()
     {
         var row = Browser.SelectedRow;
         if (row is null)
         {
             Detail = null;
-            RefreshEntityCommand.NotifyCanExecuteChanged();
+            NotifyRowCommands();
             return;
         }
 
-        RefreshEntityCommand.NotifyCanExecuteChanged();
+        NotifyRowCommands();
         if (Detail?.Row == row)
         {
             return;
@@ -889,7 +904,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _ => null,
     };
 
-    private bool CanEditSelected() => CanModifyEntities && Detail is { Row.IsRemoved: false, Path.Kind: not EntityKind.Rule };
+    /// <summary>Edit and delete act on the row they're given (the sidebar menu), or on the open entity.</summary>
+    private bool CanEditRow(EntityRowViewModel? row) => CanModifyEntities && (row ?? Detail?.Row) is { IsRemoved: false, IsRule: false };
 
     /// <summary>Opens the editor for a new queue, topic or subscription ("queue", "topic", "subscription").</summary>
     [RelayCommand(CanExecute = nameof(CanModifyEntities))]
@@ -917,15 +933,16 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await AfterSaveAsync(editor).ConfigureAwait(true);
     }
 
-    [RelayCommand(CanExecute = nameof(CanEditSelected))]
-    private async Task EditEntityAsync()
+    [RelayCommand(CanExecute = nameof(CanEditRow))]
+    private async Task EditEntityAsync(EntityRowViewModel? row)
     {
-        if (_connection is null || Detail is null)
+        row ??= Detail?.Row;
+        if (_connection is null || row is null)
         {
             return;
         }
 
-        var editor = new EntityEditorViewModel(_connection.Entities, Routing, Detail.Row.Entity.Descriptor);
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, row.Entity.Descriptor);
         await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
         await AfterSaveAsync(editor).ConfigureAwait(true);
     }
@@ -944,17 +961,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         StatusMessage = editor.IsNew ? $"Created {editor.KindName} {result.Path}." : $"Saved {result.Path}.";
     }
 
-    /// <summary>Deletes the selected entity after a confirm naming it and the profile (typed on Azure).</summary>
-    [RelayCommand(CanExecute = nameof(CanEditSelected))]
-    private async Task DeleteEntityAsync()
+    /// <summary>Deletes an entity (the open one by default) after a confirm naming it and the profile (typed on Azure).</summary>
+    [RelayCommand(CanExecute = nameof(CanEditRow))]
+    private async Task DeleteEntityAsync(EntityRowViewModel? row)
     {
-        if (_connection is null || Detail is null || ConnectedProfile is not { } profile)
+        row ??= Detail?.Row;
+        if (_connection is null || row is null || ConnectedProfile is not { } profile)
         {
             return;
         }
 
-        var path = Detail.Path;
-        var kindName = Detail.Row.KindName.ToLowerInvariant();
+        var path = row.Path;
+        var kindName = row.KindName.ToLowerInvariant();
         var inbound = path.Kind == EntityKind.Subscription ? [] : Routing.Inbound(path.Name);
         var subs = path.Kind == EntityKind.Topic ? Routing.SubscriptionsOf(path.Name).Count : 0;
         var details = new List<string> { $"Deletes {kindName} {path} and every message in it on {profile.Name}. This can't be undone." };
@@ -988,7 +1006,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
                 await _cache.MarkRemovedAsync(profile.Id, sub.Path, now).ConfigureAwait(true);
             }
 
-            Browser.SelectedRow = null;
+            if (Browser.SelectedRow?.Path == path || (path.Kind == EntityKind.Topic && Browser.SelectedRow?.Path.Topic == path.Name))
+            {
+                Browser.SelectedRow = null;
+            }
+
             Browser.Load(await _cache.LoadAsync(profile.Id).ConfigureAwait(true));
             StatusMessage = $"Deleted {kindName} {path}.";
         }
@@ -999,6 +1021,74 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 #pragma warning restore CA1031
     }
+
+    // ---- The sidebar's right-click menu ----
+
+    private static bool IsLive(EntityRowViewModel? row) => row is { IsRemoved: false, IsRule: false };
+
+    private bool CanOpenMessages(EntityRowViewModel? row) => _connection is not null && (row ?? Detail?.Row) is { HoldsMessages: true };
+
+    private bool CanSendTo(EntityRowViewModel? row) => _connection is not null && IsLive(row ?? Detail?.Row);
+
+    private bool CanPurge(EntityRowViewModel? row) => CanModifyEntities && (row ?? Detail?.Row) is { HoldsMessages: true };
+
+    /// <summary>Opens an entity's Messages tab (peeking them, or peeking again when it's already open).</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenMessages))]
+    private void PeekMessages(EntityRowViewModel? row) => OpenTab(row, EntityTab.Messages);
+
+    /// <summary>Opens an entity's Dead-letter tab.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenMessages))]
+    private void OpenDeadLetter(EntityRowViewModel? row) => OpenTab(row, EntityTab.DeadLetter);
+
+    /// <summary>Opens an entity's "Routing &amp; send" tab.</summary>
+    [RelayCommand(CanExecute = nameof(CanSendTo))]
+    private void SendTo(EntityRowViewModel? row) => OpenTab(row, EntityTab.Routing);
+
+    /// <summary>Purges an entity's active messages (after the usual confirm), showing the progress on its Messages tab.</summary>
+    [RelayCommand(CanExecute = nameof(CanPurge))]
+    private async Task PurgeMessagesAsync(EntityRowViewModel? row)
+    {
+        if (OpenRow(row) is { } detail)
+        {
+            await detail.PurgeAsync().ConfigureAwait(true);
+        }
+    }
+
+    [RelayCommand]
+    private Task CopyNameAsync(EntityRowViewModel? row) => CopyAsync(row?.Name);
+
+    [RelayCommand]
+    private Task CopyPathAsync(EntityRowViewModel? row) => CopyAsync(row?.FullPath);
+
+    private async Task CopyAsync(string? text)
+    {
+        if (text is null)
+        {
+            return;
+        }
+
+        await _dialogs.CopyTextAsync(text).ConfigureAwait(true);
+        StatusMessage = $"Copied {text}";
+    }
+
+    /// <summary>The pane for <paramref name="row"/> (the open entity when null), opening it first if need be.</summary>
+    private EntityDetailViewModel? OpenRow(EntityRowViewModel? row)
+    {
+        row ??= Detail?.Row;
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (Detail?.Row != row)
+        {
+            Navigate(row.Path);
+        }
+
+        return Detail?.Row == row ? Detail : null;
+    }
+
+    private void OpenTab(EntityRowViewModel? row, EntityTab tab) => OpenRow(row)?.OpenTab(tab);
 
     /// <summary>Recreates a removed entity from its cached settings (messages are gone for good).</summary>
     [RelayCommand(CanExecute = nameof(CanModifyEntities))]
