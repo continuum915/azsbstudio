@@ -271,6 +271,20 @@ so later changes can tell what they would be undoing.
 - **Still one flat, virtualized list underneath**: groups are rows with an indent, so scrolling stays as fast as before.
   Tree is the default for every profile; "Flat list" gives back the old list, and the choice is saved per profile.
 
+## Send templates: defaults and placeholders
+
+- **One default template per entity, applied automatically.** Marking a saved template "default" makes the send panel
+  load it whenever it opens for that entity (per profile, like the templates themselves). It doesn't replace a message
+  that arrived another way first (Edit and send, Use as template). Without a default the panel opens as before.
+- **Placeholders are `{{name}}` or `{{name:default}}`**, anywhere in the body, subject, IDs or property values (or the
+  JSON box in Paste JSON mode). Filling is plain text replacement, so `"qty": {{qty}}` gives a JSON number. Each name
+  gets one box under the body; Send stays off until every name without a default has a value.
+- **The panel keeps the tokens; filling happens at send time.** Sending the same template again with new values
+  needs no reload, the route test and envelope preview use the filled values, and "Save as…" keeps the tokens.
+- **Built-ins** (`$guid`, `$now`, `$utcNow`, `$today`, `$unix`) are new for each message and the same everywhere
+  within one. An unknown `$name` blocks Send rather than going out literally.
+- **Cross-profile templates were left out for now**; templates stay tied to one connection profile.
+
 ## Process
 
 - **One development branch.** The build environment allows pushing to a single branch, so milestones M1 to M4 and
