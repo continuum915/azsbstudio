@@ -139,19 +139,21 @@
         <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TestHint}" />
 
         <!-- Saved templates -->
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding CanSaveTemplates}">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding CanSaveTemplates}">
           <ComboBox ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate}" HorizontalAlignment="Stretch"
                     PlaceholderText="Saved templates" IsEnabled="{Binding HasTemplates}"
                     ToolTip.Tip="Saved messages for this entity on this profile. Picking one fills in everything below.">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="tpl:SendTemplate">
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
           <Button Grid.Column="1" Classes="btn sm" Content="Save as…" Command="{Binding SaveTemplateCommand}" VerticalAlignment="Center"
                   ToolTip.Tip="Save everything in this panel as a named template" />
-          <Button Grid.Column="2" Classes="btn ghost sm danger" Content="Delete" Command="{Binding DeleteTemplateCommand}" VerticalAlignment="Center"
+          <Button Grid.Column="2" Classes="btn ghost sm" Content="{Binding DefaultButtonGlyph}" Command="{Binding ToggleDefaultTemplateCommand}" VerticalAlignment="Center"
+                  ToolTip.Tip="{Binding DefaultButtonTip}" AutomationProperties.Name="{Binding DefaultButtonLabel}" />
+          <Button Grid.Column="3" Classes="btn ghost sm danger" Content="Delete" Command="{Binding DeleteTemplateCommand}" VerticalAlignment="Center"
                   ToolTip.Tip="Delete the selected template" />
         </Grid>
         <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TemplateStatus}" IsVisible="{Binding HasTemplateStatus}" />
@@ -240,6 +242,34 @@
         </StackPanel>
 
         <TextBox Text="{Binding Body}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="260" FontFamily="{DynamicResource MonoFont}" />
+
+        <!-- Placeholders: one box per {{name}} -->
+        <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8" IsVisible="{Binding HasPlaceholders}">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section" Text="Fill in" ToolTip.Tip="{x:Static vm:RoutingViewModel.PlaceholderHelp}" />
+            <ItemsControl ItemsSource="{Binding PlaceholderFields}" IsVisible="{Binding HasPlaceholderFields}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:PlaceholderField">
+                  <Grid ColumnDefinitions="140,8,*">
+                    <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource MonoFont}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Name}" />
+                    <TextBox Grid.Column="2" Text="{Binding Value}" PlaceholderText="{Binding Hint}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding BuiltInsNote}"
+                       IsVisible="{Binding BuiltInsNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding PlaceholderError}" IsVisible="{Binding HasPlaceholderError}" />
+            <StackPanel Spacing="4" IsVisible="{Binding BodyHasPlaceholders}">
+              <TextBlock Classes="muted small" Text="Body as it will be sent (built-ins show sample values)" />
+              <SelectableTextBlock Classes="mono" Text="{Binding ResolvedBody}" TextWrapping="Wrap" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding MassTransitError}" IsVisible="{Binding HasMassTransitError}" />
         <StackPanel Spacing="6" IsVisible="{Binding IsMassTransitMode}">
           <Button Classes="btn ghost sm" Content="{Binding EnvelopePreviewLabel}" Command="{Binding ToggleEnvelopePreviewCommand}" HorizontalAlignment="Left" />
