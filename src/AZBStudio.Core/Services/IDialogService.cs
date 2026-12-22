@@ -33,4 +33,7 @@ public interface IDialogService
 
     /// <summary>Shows the edit-and-resubmit editor modally. Check <see cref="MessageEditorViewModel.Saved"/> afterwards.</summary>
     Task EditMessageAsync(MessageEditorViewModel editor);
+
+    /// <summary>Shows the move-or-copy dialog modally. Check <see cref="MoveMessagesViewModel.Saved"/> afterwards.</summary>
+    Task MoveMessagesAsync(MoveMessagesViewModel dialog);
 }

@@ -81,6 +81,15 @@ internal sealed class FakeDialogService : IDialogService
     }
 
     /// <summary>Edits the message editor as a user would; leave null to cancel.</summary>
+    /// <summary>Plays the move dialog: pick a target, set options, and confirm (or not).</summary>
+    public Action<MoveMessagesViewModel>? OnMoveMessages { get; set; }
+
+    public Task MoveMessagesAsync(MoveMessagesViewModel dialog)
+    {
+        OnMoveMessages?.Invoke(dialog);
+        return Task.CompletedTask;
+    }
+
     public Action<MessageEditorViewModel>? OnEditMessage { get; set; }
 
     public Task EditMessageAsync(MessageEditorViewModel editor)
