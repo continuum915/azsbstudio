@@ -57,7 +57,7 @@ public sealed partial class CapturesViewModel(
             Status = $"Couldn't read earlier captures. {ex.Message}";
         }
 
-        Selected = Items.FirstOrDefault();
+        Selected ??= Items.FirstOrDefault();
         OnItemsChanged();
         RefreshTargets();
     }

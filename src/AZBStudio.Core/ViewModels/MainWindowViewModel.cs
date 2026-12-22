@@ -518,8 +518,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             OnPropertyChanged(nameof(StatusRefreshText));
             _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
             _counts.EntityNotFound += OnEntityNotFound;
-            await OpenCapturesAsync(_connection, cancellationToken).ConfigureAwait(true);
             StartBackgroundLoops();
+            await OpenCapturesAsync(_connection, cancellationToken).ConfigureAwait(true);
             await SyncAsync(cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException)

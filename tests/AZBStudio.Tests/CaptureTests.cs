@@ -41,7 +41,7 @@ public sealed class CaptureTests : IDisposable
 
     private CaptureSession Session(EntityPath path, string? filter = null, CaptureOptions? options = null) => new(
         new CaptureInfo { Id = Guid.NewGuid(), ProfileId = _profile.Id, Path = path, Filter = filter, StartedAt = DateTimeOffset.UtcNow },
-        _entities, _broker, _store, _profile, options ?? Fast);
+        _entities, _broker.Service, _store, _profile, options ?? Fast);
 
     private static async Task Until(Func<bool> condition)
     {
@@ -197,8 +197,7 @@ public sealed class CaptureTests : IDisposable
     public async Task The_end_of_a_queue_is_found_from_any_backlog(long[] backlog, long? expected)
     {
         _broker.Add(backlog);
-        await using var reader = _broker.OpenReader(_queue);
-        Assert.Equal(expected, await CaptureSession.FindEndAsync(reader, Ct));
+        Assert.Equal(expected, await CaptureSession.FindEndAsync(_broker, Ct));
     }
 
     [Fact]
@@ -271,7 +270,7 @@ public sealed class CaptureTests : IDisposable
     // ---- The page ----
 
     private CapturesViewModel Page(ConnectionProfile? profile = null, FakeDialogService? dialogs = null) =>
-        new(profile ?? _profile, _entities, _broker, _store, () => new RoutingGraph(_entities.All.ToList()), dialogs, options: Fast);
+        new(profile ?? _profile, _entities, _broker.Service, _store, () => new RoutingGraph(_entities.All.ToList()), dialogs, options: Fast);
 
     [Fact]
     public async Task Page_records_filters_exports_and_reopens_a_capture()
@@ -358,7 +357,7 @@ public sealed class CaptureTests : IDisposable
     }
 
     /// <summary>One entity's messages, read by peek or by receive and complete, safe to use from several threads.</summary>
-    private sealed class Broker : IMessageService, IMessageReader
+    private sealed class Broker : IMessageReader
     {
         private readonly Lock _lock = new();
         private readonly List<ServiceBusMessageView> _messages = [];
@@ -391,7 +390,8 @@ public sealed class CaptureTests : IDisposable
             }
         }
 
-        public IMessageReader OpenReader(EntityPath path) => this;
+        /// <summary>A message service whose readers all read this broker.</summary>
+        public IMessageService Service => new FakeMessageService { Reader = _ => this };
 
         public Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(long? fromSequenceNumber, int maxMessages, CancellationToken cancellationToken = default)
         {
@@ -442,23 +442,5 @@ public sealed class CaptureTests : IDisposable
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-        Task<IReadOnlyList<ServiceBusMessageView>> IMessageService.PeekAsync(EntityPath path, SubQueue subQueue, long? fromSequenceNumber, int maxMessages, CancellationToken cancellationToken) => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(EntityPath path, SubQueue subQueue, ReceiveMode mode, int maxMessages, TimeSpan maxWait, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<long>> ScheduleAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, DateTimeOffset enqueueAt, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<int> CancelScheduledAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, MessageEdit? edit = null, IProgress<int>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<int> DeleteAsync(EntityPath path, SubQueue subQueue, IReadOnlyList<long> sequenceNumbers, IProgress<int>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

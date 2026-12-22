@@ -51,16 +51,19 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private async Task OpenCapturesAsync(IProfileConnection connection, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sets the page up before its saved captures are read, so a profile switch during the read closes this one
+    /// rather than being overwritten by it.
+    /// </summary>
+    private Task OpenCapturesAsync(IProfileConnection connection, CancellationToken cancellationToken)
     {
         if (_captureStore is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var captures = new CapturesViewModel(connection.Profile, connection.Entities, connection.Messages, _captureStore, () => Routing, _dialogs, EditAndSendCaptured);
-        await captures.LoadAsync(cancellationToken).ConfigureAwait(true);
-        Captures = captures;
+        Captures = new CapturesViewModel(connection.Profile, connection.Entities, connection.Messages, _captureStore, () => Routing, _dialogs, EditAndSendCaptured);
+        return Captures.LoadAsync(cancellationToken);
     }
 
     /// <summary>Stops every capture and removes its temporary subscription. Call before the connection closes.</summary>
