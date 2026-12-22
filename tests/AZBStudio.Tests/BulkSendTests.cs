@@ -370,6 +370,12 @@ public sealed class BulkSendTests : IDisposable
         Assert.NotSame(panel, vm.Detail?.Routing);
         Assert.True(vm.BulkSend.IsRunning);
 
+        // Closing this soon could otherwise stop the run before its first message.
+        for (var i = 0; i < 500 && vm.BulkSend.Status?.Contains("… 0 of", StringComparison.Ordinal) == true; i++)
+        {
+            await Task.Delay(10, Ct);
+        }
+
         var run = vm.BulkSend.Run;
         await vm.DisposeAsync();
         Assert.True((await run)!.Cancelled);
