@@ -128,7 +128,7 @@ public sealed class UpdateTests
         Assert.Equal([false], _saved);
     }
 
-    private sealed class FakeUpdater : IAppUpdater
+    internal sealed class FakeUpdater : IAppUpdater
     {
         public string CurrentVersion => "1.0.0";
 

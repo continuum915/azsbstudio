@@ -86,7 +86,7 @@ internal sealed class DialogService : IDialogService
         {
             Title = title,
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = [pattern] }],
+            FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = pattern.Split(';') }],
         });
         return files.Count == 0 ? null : files[0].TryGetLocalPath();
     }

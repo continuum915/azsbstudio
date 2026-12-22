@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AZBStudio.Core.Entities;
@@ -10,11 +12,19 @@ namespace AZBStudio.Core.Messaging;
 /// <summary>
 /// Writes messages as one JSON document: where they came from, the filter used, and each message's system
 /// properties, application properties and body. A JSON body is embedded as JSON, text as a string, and
-/// anything else as base64 under "bodyBase64".
+/// anything else as base64 under "bodyBase64". It keeps everything the producer set, so <see cref="MessageImport"/> can
+/// send the message again as it was: property types JSON can't show are named in "applicationPropertyTypes", and a JSON
+/// body whose exact formatting would be lost has its bytes in "bodyBase64" as well.
 /// </summary>
 public static class MessageExport
 {
-    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    /// <summary>1 had no version, and lacked reply-to, To, time to live, property types and exact JSON bodies.</summary>
+    public const int FormatVersion = 2;
+
+    /// <summary>How deeply a file may nest; a body sits a few levels down in it.</summary>
+    internal const int MaxDepth = 256;
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, MaxDepth = MaxDepth };
 
     public static string ToJson(
         EntityPath path,
@@ -32,6 +42,7 @@ public static class MessageExport
 
         var root = new JsonObject
         {
+            ["formatVersion"] = FormatVersion,
             ["entity"] = path.ToString(),
             ["subQueue"] = subQueue switch
             {
@@ -66,6 +77,10 @@ public static class MessageExport
             ["sessionId"] = m.SessionId,
             ["subject"] = m.Subject,
             ["contentType"] = m.ContentType,
+            ["to"] = m.To,
+            ["replyTo"] = m.ReplyTo,
+            ["replyToSessionId"] = m.ReplyToSessionId,
+            ["timeToLive"] = m.TimeToLive?.ToString("c", CultureInfo.InvariantCulture),
             ["enqueuedTime"] = m.EnqueuedTime.ToString("O", CultureInfo.InvariantCulture),
             ["scheduledEnqueueTime"] = m.ScheduledEnqueueTime?.ToString("O", CultureInfo.InvariantCulture),
             ["deliveryCount"] = m.DeliveryCount,
@@ -79,12 +94,18 @@ public static class MessageExport
         }
 
         var props = new JsonObject();
+        var types = new JsonObject();
         foreach (var (key, value) in m.ApplicationProperties.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             props[key] = PropertyNode(value);
+            if (value is not (null or string or bool or int))
+            {
+                types[key] = TypedValue.From(value).Type;
+            }
         }
 
         node["applicationProperties"] = props;
+        node["applicationPropertyTypes"] = types.Count > 0 ? types : null;
 
         // Drop empty system properties so the file reads like the message.
         foreach (var key in node.Where(p => p.Value is null).Select(p => p.Key).ToList())
@@ -108,12 +129,7 @@ public static class MessageExport
         double d when double.IsFinite(d) => d,
         float f when float.IsFinite(f) => f,
         decimal d => d,
-        DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
-        DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
-        Guid g => g.ToString(),
-        TimeSpan t => t.ToString("c", CultureInfo.InvariantCulture),
-        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
-        _ => value.ToString(),
+        _ => TypedValue.From(value).Value,
     };
 
     private static void AddBody(JsonObject node, ReadOnlyMemory<byte> body)
@@ -134,14 +150,37 @@ public static class MessageExport
         {
             try
             {
-                node["body"] = JsonNode.Parse(text);
+                var json = JsonNode.Parse(text);
+
+                // What an import would make of it, read back from the text the file will hold.
+                using var written = JsonDocument.Parse(json!.ToJsonString(Indented), new JsonDocumentOptions { MaxDepth = MaxDepth });
+                var exact = Compact(written.RootElement).AsSpan().SequenceEqual(body.Span);
+                node["body"] = json;
+                if (!exact)
+                {
+                    node["bodyBase64"] = Convert.ToBase64String(body.Span);
+                }
+
                 return;
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             {
+                // Not JSON, or JSON that can't be written again: kept as text.
             }
         }
 
         node["body"] = text;
+    }
+
+    /// <summary>JSON without whitespace, escaping only what must be: how most serializers write a message body.</summary>
+    internal static byte[] Compact(JsonElement json)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = MaxDepth }))
+        {
+            json.WriteTo(writer);
+        }
+
+        return buffer.WrittenSpan.ToArray();
     }
 }
