@@ -646,12 +646,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
                     Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
                 }
             });
-            var done = await _messages!.ResubmitAsync(Path, sequences, DefaultEdit, progress, token).ConfigureAwait(true);
+            var result = await _messages!.MoveAsync(Path, SubQueue.DeadLetter, sequences, SendTarget, TransferOptions.WithEdit(DefaultEdit), progress, token).ConfigureAwait(true);
             finished = true;
-            Status = $"Resubmitted {done:N0} {Plural(done, "message")}."
-                + (done < sequences.Count ? $" {sequences.Count - done:N0} were no longer in the dead-letter queue." : string.Empty)
-                + (all.Truncated ? $" Only the first {MaxScan:N0} were moved; run it again for the rest." : string.Empty);
-            StatusIsError = done < sequences.Count;
+            Status = DescribeTransfer("Resubmitted", result, sequences.Count, "no longer in the dead-letter queue")
+                + (all.Truncated && !result.Cancelled ? $" Only the first {MaxScan:N0} were moved; run it again for the rest." : string.Empty);
+            StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
             Replace(await _messages.PeekAsync(Path, SubQueue, null, BatchSize, token).ConfigureAwait(true));
         }, cancellationToken, keepStatus: true).ConfigureAwait(true);
@@ -669,12 +668,10 @@ public sealed partial class MessagesViewModel : ViewModelBase
                     Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
                 }
             });
-            var done = await _messages!.ResubmitAsync(Path, sequences, edit, progress, token).ConfigureAwait(true);
+            var result = await _messages!.MoveAsync(Path, SubQueue.DeadLetter, sequences, SendTarget, TransferOptions.WithEdit(edit), progress, token).ConfigureAwait(true);
             finished = true;
-            Status = done == sequences.Count
-                ? $"Resubmitted {done} {Plural(done, "message")}."
-                : $"Resubmitted {done} of {sequences.Count}. The rest were no longer in the dead-letter queue.";
-            StatusIsError = done != sequences.Count;
+            Status = DescribeTransfer("Resubmitted", result, sequences.Count, "no longer in the dead-letter queue");
+            StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
             var page = await _messages.PeekAsync(Path, SubQueue, null, BatchSize, token).ConfigureAwait(true);
             Replace(page);
@@ -747,10 +744,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
         await RunAsync(async () =>
         {
-            var edit = DefaultEdit;
-            var outgoing = rows.Select(r => MessageEdit.ToOutgoing(r.Message, edit)).ToList();
-            await _messages!.SendAsync(SendTarget, outgoing, cancellationToken).ConfigureAwait(true);
-            Status = $"Sent {what} to {SendTarget.Name} at {_time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}.";
+            var result = await _messages!.CopyAsync(SendTarget, [.. rows.Select(r => r.Message)], TransferOptions.WithEdit(DefaultEdit), null, cancellationToken).ConfigureAwait(true);
+            Status = result.Succeeded
+                ? $"Sent {what} to {SendTarget.Name} at {_time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture)}."
+                : DescribeTransfer("Sent", result, rows.Count, "not found");
+            StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
         }).ConfigureAwait(true);
     }
@@ -849,6 +847,53 @@ public sealed partial class MessagesViewModel : ViewModelBase
     }
 
     private string ProfileName => _profile?.Name ?? "this profile";
+
+    /// <summary>
+    /// One line on how a move or copy went: how many arrived, and why the rest didn't. <paramref name="notFoundText"/>
+    /// finishes "N was/were …" for messages that were gone.
+    /// </summary>
+    internal static string DescribeTransfer(string verb, TransferResult result, int requested, string notFoundText)
+    {
+        var parts = new List<string>
+        {
+            result.Done == requested
+                ? $"{verb} {result.Done:N0} {Plural(result.Done, "message")}."
+                : $"{verb} {result.Done:N0} of {requested:N0}.",
+        };
+        var notFound = result.Count(TransferProblem.NotFound);
+        if (notFound > 0)
+        {
+            parts.Add($"{notFound:N0} {(notFound == 1 ? "was" : "were")} {notFoundText}.");
+        }
+
+        var failed = result.Failures.Where(f => f.Problem == TransferProblem.SendFailed).ToList();
+        if (failed.Count > 0)
+        {
+            parts.Add($"{failed.Count:N0} failed: {failed[0].Reason.TrimEnd('.')}.");
+        }
+
+        var both = result.Count(TransferProblem.CopiedNotRemoved);
+        if (both > 0)
+        {
+            parts.Add($"{both:N0} {(both == 1 ? "was" : "were")} copied but couldn't be removed, so {(both == 1 ? "it's" : "they're")} in both places.");
+        }
+
+        if (result.StoppedReason is not null && failed.Count == 0)
+        {
+            parts.Add($"Stopped: {result.StoppedReason.TrimEnd('.')}.");
+        }
+        else if (result.StoppedReason is not null)
+        {
+            parts.Add("Nothing more was tried.");
+        }
+
+        if (result.Cancelled)
+        {
+            parts.Add("Stopped part-way.");
+        }
+
+        return string.Join(' ', parts);
+    }
 
     private Task<bool> ConfirmAsync(string title, string message, string label, string? typed = null) =>
         _dialogs?.ConfirmAsync(title, message, label, typed) ?? Task.FromResult(true);

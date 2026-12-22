@@ -176,8 +176,8 @@ so later changes can tell what they would be undoing.
   MassTransit messages also get their `messageType`. It exports the checked messages, or else everything the filter
   shows.
 - **Resend sends a copy and leaves the original.** A subscription's messages go to its topic (every matching
-  subscription gets one), as resubmit does. TTL, scheduling and reply-to aren't carried; the dead-letter reason is
-  dropped.
+  subscription gets one), as resubmit does. It keeps what resubmit keeps (see "Moving and copying messages"); the
+  schedule and the dead-letter reason are dropped.
 - **"Edit and send"** opens Routing & send with the message loaded: MassTransit messages in MassTransit mode with their
   type and payload (from an error queue, on its endpoint), anything else in plain mode with body and properties. It
   replaces the separate "Use as template" button.
@@ -293,3 +293,29 @@ so later changes can tell what they would be undoing.
   repository owner.
 - **No personal identifiers in the repository.** Commits, pull requests, code and docs carry no real names, emails,
   machine names or local paths; the only identity is the continuum915 account.
+
+## Moving and copying messages
+
+- **One engine for resubmit, resend, move and copy.** `MoveAsync` finds messages with the locking scan resubmit
+  used and sends them to any queue or topic; `CopyAsync` sends copies of already-loaded rows. Resubmit is a move
+  whose target is the source (a subscription's topic), resend a copy to the same place.
+- **Copy first, in batches of 100.** Each batch's copies are sent, and only once the broker accepts them are the
+  originals completed. 100 keeps a send and its completes well inside a message lock. Stop is checked between
+  batches only: once a batch is sent its originals are always completed, so a stop never leaves a batch in both
+  places. A stopped run reports what it moved instead of just "Stopped."
+- **Failures are sorted.** An error about the target (missing, disabled, no rights, quota, busy, or anything
+  unrecognised) stops the run with the originals released, so nothing is lost or duplicated. An error about a message
+  (too large, invalid for the target) retries that batch one message at a time, reports the bad ones and carries on.
+  A send split over several broker batches that fails part-way counts what went as sent. A complete that fails after
+  its copy was sent (usually a lost lock) is reported as "in both places".
+- **What a copy keeps:** body, message ID, correlation ID, session ID, subject, content type, reply-to, reply-to
+  session ID, To, time to live and application properties (types kept). It drops the dead-letter reason and
+  description, the schedule (a dead letter's is in the past), and the partition key when there's no session ID
+  (the source's key means nothing on the target). MassTransit's fault headers (`MT-Fault-*`, `MT-Reason`,
+  `MT-Redelivery-Count`) are dropped when asked, so a retried message starts afresh.
+- **The SDK-free `TransferRunner`** holds the batch logic, so failed sends, partial sends, lost locks and stops are
+  unit-tested without a broker.
+- **A scan doesn't call messages gone while peek still sees them.** After three quiet rounds it peeks for the ones
+  still wanted; if any are there (typically released moments ago by an earlier scan and not handed out again yet), it
+  keeps waiting, up to about a minute more. Seen as an intermittent "found 0" in the dead-letter emulator test when a
+  delete followed a resubmit straight away.
