@@ -122,6 +122,31 @@ public sealed partial class TestPropertyRow : ObservableObject
     public partial string Value { get; set; } = string.Empty;
 }
 
+/// <summary>One <c>{{name}}</c> in the send panel, with the value typed for it.</summary>
+public sealed partial class PlaceholderField : ObservableObject
+{
+    public PlaceholderField(string name, string? defaultValue, string value)
+    {
+        Name = name;
+        Default = defaultValue;
+        Value = value;
+    }
+
+    public string Name { get; }
+
+    /// <summary>The value after the colon in the token, or null when there is none.</summary>
+    public string? Default { get; internal set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMissing))]
+    public partial string Value { get; set; }
+
+    /// <summary>Nothing typed and no default to fall back on.</summary>
+    public bool IsMissing => Value.Length == 0 && Default is null;
+
+    public string Hint => Default is null ? "required" : Default.Length == 0 ? "may be empty" : $"default: {Default}";
+}
+
 /// <summary>A place the test message lands, shown as a chip.</summary>
 public sealed record LandingChip(EntityLink Link, string Route, bool IsLost);
 
@@ -145,6 +170,13 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private readonly Action<EntityPath>? _showScheduled;
     private string? _lastTemplate;
     private bool _suspend;
+
+    // Something put a message in the panel (Edit and send, Use as template), so the default template must not replace it.
+    private bool _panelLoaded;
+
+    // Values typed for placeholders, kept by name so removing and retyping a token doesn't lose them.
+    private readonly Dictionary<string, string> _placeholderValues = new(StringComparer.Ordinal);
+    private readonly Guid _previewGuid = Guid.NewGuid();
 
     public RoutingViewModel(
         EntityPath path,
@@ -214,7 +246,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
         }
 
         UpdateMassTransit();
-        TemplatesLoaded = LoadTemplatesAsync();
+        TemplatesLoaded = LoadTemplatesAsync(applyDefault: true);
     }
 
     /// <summary>The namespace's routing this view was built from.</summary>
@@ -567,8 +599,18 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
     /// <summary>Picking a template puts it in the send panel.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(DeleteTemplateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteTemplateCommand), nameof(ToggleDefaultTemplateCommand))]
+    [NotifyPropertyChangedFor(nameof(DefaultButtonLabel), nameof(DefaultButtonGlyph), nameof(DefaultButtonTip))]
     public partial SendTemplate? SelectedTemplate { get; set; }
+
+    public string DefaultButtonLabel => SelectedTemplate?.IsDefault == true ? "Unset default" : "Make default";
+
+    /// <summary>A filled star when the selected template is the default.</summary>
+    public string DefaultButtonGlyph => SelectedTemplate?.IsDefault == true ? "\u2605" : "\u2606";
+
+    public string DefaultButtonTip => SelectedTemplate?.IsDefault == true
+        ? "Unset default: the panel opens empty for this entity"
+        : "Make default: this template loads by itself whenever the panel opens for this entity";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTemplateStatus))]
@@ -585,7 +627,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
         }
     }
 
-    private async Task LoadTemplatesAsync(string? select = null)
+    private async Task LoadTemplatesAsync(string? select = null, bool applyDefault = false)
     {
         if (_templates is null || _profile is null)
         {
@@ -612,6 +654,13 @@ public sealed partial class RoutingViewModel : ViewModelBase
             }
 
             OnPropertyChanged(nameof(HasTemplates));
+
+            // The default template fills a panel that opened empty; a message loaded into it meanwhile wins.
+            if (applyDefault && !_panelLoaded && Templates.FirstOrDefault(t => t.IsDefault) is { } preset)
+            {
+                SelectedTemplate = preset;
+                TemplateStatus = $"Loaded default template \u201C{preset.Name}\u201D.";
+            }
         }
 #pragma warning disable CA1031 // A broken template file shouldn't stop the send panel.
         catch (Exception ex)
@@ -645,6 +694,13 @@ public sealed partial class RoutingViewModel : ViewModelBase
         }
 
         var template = CaptureTemplate(name.Trim());
+
+        // Saving over the default keeps it the default.
+        if (Templates.Any(t => t.IsDefault && string.Equals(t.Name, template.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            template = template with { IsDefault = true };
+        }
+
         await _templates.SaveAsync(_profile.Id, SendTarget.ToString(), template).ConfigureAwait(true);
         await LoadTemplatesAsync(template.Name).ConfigureAwait(true);
         TemplateStatus = $"Saved template \u201C{template.Name}\u201D.";
@@ -673,6 +729,25 @@ public sealed partial class RoutingViewModel : ViewModelBase
         TemplateStatus = $"Deleted template \u201C{template.Name}\u201D.";
     }
 
+    private bool CanToggleDefault() => SelectedTemplate is not null && _templates is not null;
+
+    /// <summary>Makes the selected template load by itself when this panel opens, or stops it doing so.</summary>
+    [RelayCommand(CanExecute = nameof(CanToggleDefault))]
+    private async Task ToggleDefaultTemplateAsync()
+    {
+        if (SelectedTemplate is not { } template || _templates is null || _profile is null)
+        {
+            return;
+        }
+
+        var makeDefault = !template.IsDefault;
+        await _templates.SetDefaultAsync(_profile.Id, SendTarget.ToString(), makeDefault ? template.Name : null).ConfigureAwait(true);
+        await LoadTemplatesAsync(template.Name).ConfigureAwait(true);
+        TemplateStatus = makeDefault
+            ? $"\u201C{template.Name}\u201D now loads by itself when you open {SendTarget.Name}."
+            : $"\u201C{template.Name}\u201D is no longer the default; the panel opens empty.";
+    }
+
     /// <summary>The send panel as a template.</summary>
     public SendTemplate CaptureTemplate(string name) => new()
     {
@@ -696,6 +771,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
     public void ApplySendTemplate(SendTemplate template)
     {
         ArgumentNullException.ThrowIfNull(template);
+        _panelLoaded = true;
         var wasSuspended = _suspend;
         _suspend = true;
         try
@@ -806,6 +882,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
     /// </summary>
     public void ApplyTemplate(string messageType, string payload)
     {
+        _panelLoaded = true;
         IsMassTransitMode = true;
         MessageType = messageType;
         _lastTemplate = payload;
@@ -1051,6 +1128,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
             return;
         }
 
+        RescanPlaceholders();
+        var body = PreviewBody;
         if (!IsMassTransitMode)
         {
             MassTransitError = null;
@@ -1060,15 +1139,16 @@ public sealed partial class RoutingViewModel : ViewModelBase
             return;
         }
 
+        // Until every placeholder has a value the payload can't be checked; the placeholder message says what's missing.
         MassTransitError = !MessageUrn.TryParse(MessageType, out _)
             ? "Choose a message type, or type its URN: urn:message:Namespace:TypeName."
-            : MassTransitEnvelope.ValidatePayload(Body);
+            : PlaceholderError is not null ? null : MassTransitEnvelope.ValidatePayload(body);
         MessageTypeWarning = MassTransitError is null && !_catalog.IsCaseConfirmed(MessageType)
             ? "This type comes from a lowercase entity name (the emulator lowercases names), so its casing is a guess. MassTransit matches types case-sensitively: use Find types or a contracts DLL, or fix the casing."
             : null;
         OnPropertyChanged(nameof(HasMessageTypeWarning));
-        EnvelopePreview = MassTransitError is null
-            ? MassTransitEnvelope.Wrap(Body, EnvelopeFor(_previewMessageId, _previewConversationId))
+        EnvelopePreview = MassTransitError is null && PlaceholderError is null
+            ? MassTransitEnvelope.Wrap(body, EnvelopeFor(_previewMessageId, _previewConversationId))
             : string.Empty;
         OnPropertyChanged(nameof(HasMassTransitError));
         SendCommand.NotifyCanExecuteChanged();
@@ -1115,15 +1195,18 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private void UseJson() => IsJsonMode = true;
 
     /// <summary>Builds the message from the active mode, or null when the JSON is unusable.</summary>
-    public TestMessage? CurrentMessage()
+    public TestMessage? CurrentMessage() => CurrentMessage(PreviewValues());
+
+    /// <summary>Builds the message with placeholders filled from <paramref name="values"/>.</summary>
+    private TestMessage? CurrentMessage(IReadOnlyDictionary<string, string> values)
     {
         if (!IsJsonMode)
         {
             JsonError = null;
-            return BuildFromFields();
+            return BuildFromFields(values);
         }
 
-        var msg = TestMessage.FromJson(Json, out var error);
+        var msg = TestMessage.FromJson(TemplatePlaceholders.Fill(Json, values), out var error);
         JsonError = error;
         return msg;
     }
@@ -1136,6 +1219,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
             return;
         }
 
+        RescanPlaceholders();
         var message = CurrentMessage();
         Landings.Clear();
         if (message is null)
@@ -1193,17 +1277,28 @@ public sealed partial class RoutingViewModel : ViewModelBase
     }
 
     private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null) && (!IsMassTransitMode || MassTransitError is null)
-        && (!IsScheduling || ScheduleError is null);
+        && (!IsScheduling || ScheduleError is null) && PlaceholderError is null;
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync(CancellationToken cancellationToken)
     {
-        if (_messages is null || IsReadOnly || CurrentMessage() is not { } message || (IsMassTransitMode && MassTransitError is not null))
+        RescanPlaceholders();
+        if (PlaceholderError is not null)
+        {
+            SendStatus = PlaceholderError;
+            SendFailed = true;
+            return;
+        }
+
+        // Built-ins are new for each send; typed values are the same as the preview's.
+        var values = Values(TemplatePlaceholders.BuiltInValues(_time.GetUtcNow(), _time.LocalTimeZone, Guid.NewGuid()));
+        if (_messages is null || IsReadOnly || CurrentMessage(values) is not { } message || (IsMassTransitMode && MassTransitError is not null))
         {
             return;
         }
 
-        var outgoing = new OutgoingMessage(Encoding.UTF8.GetBytes(Body ?? string.Empty))
+        var body = TemplatePlaceholders.Fill(Body, values);
+        var outgoing = new OutgoingMessage(Encoding.UTF8.GetBytes(body))
         {
             Subject = message.Subject,
             CorrelationId = message.CorrelationId,
@@ -1216,7 +1311,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
         if (IsMassTransitMode)
         {
             var options = EnvelopeFor(Guid.NewGuid(), Guid.NewGuid()) with { CorrelationId = message.CorrelationId };
-            outgoing = MassTransitEnvelope.ToOutgoing(Body ?? string.Empty, options, outgoing);
+            outgoing = MassTransitEnvelope.ToOutgoing(body, options, outgoing);
             massTransitId = options.MessageId.ToString();
         }
 
@@ -1241,7 +1336,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
             LastSendScheduled = false;
             if (scheduleAt is { } when)
             {
-                await ScheduleAsync(outgoing, when, massTransitId, cancellationToken).ConfigureAwait(true);
+                await ScheduleAsync(outgoing, body, when, massTransitId, cancellationToken).ConfigureAwait(true);
                 return;
             }
 
@@ -1249,7 +1344,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
             var at = _time.GetLocalNow().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
             if (massTransitId is not null)
             {
-                _catalog.RecordSent(SendTarget, MessageType.Trim(), Body ?? string.Empty, _time.GetUtcNow());
+                _catalog.RecordSent(SendTarget, MessageType.Trim(), body, _time.GetUtcNow());
                 RefreshMessageTypes();
             }
 
@@ -1272,13 +1367,13 @@ public sealed partial class RoutingViewModel : ViewModelBase
 #pragma warning restore CA1031
     }
 
-    private async Task ScheduleAsync(OutgoingMessage outgoing, DateTimeOffset when, string? massTransitId, CancellationToken cancellationToken)
+    private async Task ScheduleAsync(OutgoingMessage outgoing, string body, DateTimeOffset when, string? massTransitId, CancellationToken cancellationToken)
     {
         var sequences = await _messages!.ScheduleAsync(SendTarget, [outgoing], when, cancellationToken).ConfigureAwait(true);
         var sequence = sequences[0];
         if (massTransitId is not null)
         {
-            _catalog.RecordSent(SendTarget, MessageType.Trim(), Body ?? string.Empty, _time.GetUtcNow());
+            _catalog.RecordSent(SendTarget, MessageType.Trim(), body, _time.GetUtcNow());
             RefreshMessageTypes();
         }
 
@@ -1294,7 +1389,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
                     Subject = outgoing.Subject,
                     MessageId = massTransitId ?? outgoing.MessageId,
                     MessageType = massTransitId is null ? null : MessageType.Trim(),
-                    BodyPreview = Preview(Body),
+                    BodyPreview = Preview(body),
                     ScheduledOn = _time.GetUtcNow(),
                 }, cancellationToken).ConfigureAwait(true);
             }
@@ -1345,18 +1440,20 @@ public sealed partial class RoutingViewModel : ViewModelBase
         Evaluate();
     }
 
-    private TestMessage BuildFromFields()
+    /// <summary>The fields as a message; with <paramref name="values"/>, placeholders are filled in, otherwise kept as typed.</summary>
+    private TestMessage BuildFromFields(IReadOnlyDictionary<string, string>? values = null)
     {
+        string Fill(string s) => values is null ? s : TemplatePlaceholders.Fill(s, values);
         var props = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var row in Properties)
         {
             if (!string.IsNullOrWhiteSpace(row.Name))
             {
-                props[row.Name.Trim()] = TestMessage.ParseValue(row.Value);
+                props[row.Name.Trim()] = TestMessage.ParseValue(Fill(row.Value));
             }
         }
 
-        static string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s;
+        string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : Fill(s);
         return new TestMessage
         {
             Subject = NullIfEmpty(Subject),
@@ -1365,6 +1462,136 @@ public sealed partial class RoutingViewModel : ViewModelBase
             ContentType = NullIfEmpty(ContentType),
             Properties = props,
         };
+    }
+
+    // ---- Placeholders ----
+
+    /// <summary>One field per <c>{{name}}</c> in the panel (built-ins excluded), in the order they first appear.</summary>
+    public ObservableCollection<PlaceholderField> PlaceholderFields { get; } = [];
+
+    public bool HasPlaceholderFields => PlaceholderFields.Count > 0;
+
+    /// <summary>Whether the panel has any token, built-ins included.</summary>
+    [ObservableProperty]
+    public partial bool HasPlaceholders { get; set; }
+
+    /// <summary>The built-ins in use, e.g. "{{$guid}} and {{$now}} are filled in on each send."</summary>
+    [ObservableProperty]
+    public partial string? BuiltInsNote { get; set; }
+
+    /// <summary>Why Send is off: values still to fill in, or an unknown built-in.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPlaceholderError))]
+    public partial string? PlaceholderError { get; set; }
+
+    public bool HasPlaceholderError => PlaceholderError is not null;
+
+    /// <summary>The body with placeholders filled in (built-ins as preview values), shown when the body has tokens.</summary>
+    [ObservableProperty]
+    public partial string ResolvedBody { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool BodyHasPlaceholders { get; set; }
+
+    public static string PlaceholderHelp =>
+        "Type {{name}} anywhere in the body, subject, IDs or property values, or {{name:default}} to give it a default. "
+        + "Each name gets a box here. Built-ins fill themselves on each send: " + string.Join(", ", TemplatePlaceholders.BuiltIns.Select(b => "{{" + b + "}}")) + ".";
+
+    private string PreviewBody => TemplatePlaceholders.Fill(Body, PreviewValues());
+
+    private Dictionary<string, string> PreviewValues() =>
+        Values(TemplatePlaceholders.BuiltInValues(_time.GetUtcNow(), _time.LocalTimeZone, _previewGuid));
+
+    /// <summary>The typed values on top of the built-ins. An empty box with a default sends the default.</summary>
+    private Dictionary<string, string> Values(Dictionary<string, string> builtIns)
+    {
+        foreach (var field in PlaceholderFields)
+        {
+            if (!field.IsMissing)
+            {
+                builtIns[field.Name] = field.Value.Length == 0 ? field.Default ?? string.Empty : field.Value;
+            }
+        }
+
+        return builtIns;
+    }
+
+    /// <summary>The texts that are sent, in the active mode.</summary>
+    private IEnumerable<string?> PlaceholderTexts()
+    {
+        yield return Body;
+        if (IsJsonMode)
+        {
+            yield return Json;
+            yield break;
+        }
+
+        yield return Subject;
+        yield return CorrelationId;
+        yield return SessionId;
+        yield return ContentType;
+        foreach (var row in Properties)
+        {
+            yield return row.Value;
+        }
+    }
+
+    /// <summary>Brings the placeholder boxes in step with the tokens now in the panel, keeping typed values.</summary>
+    private void RescanPlaceholders()
+    {
+        var found = TemplatePlaceholders.Find(PlaceholderTexts());
+        var typed = found.Where(p => !p.IsBuiltIn).ToList();
+        if (!typed.Select(p => p.Name).SequenceEqual(PlaceholderFields.Select(f => f.Name), StringComparer.Ordinal))
+        {
+            foreach (var field in PlaceholderFields)
+            {
+                field.PropertyChanged -= OnPlaceholderValueChanged;
+            }
+
+            PlaceholderFields.Clear();
+            foreach (var p in typed)
+            {
+                var field = new PlaceholderField(p.Name, p.Default, _placeholderValues.TryGetValue(p.Name, out var v) ? v : p.Default ?? string.Empty);
+                field.PropertyChanged += OnPlaceholderValueChanged;
+                PlaceholderFields.Add(field);
+            }
+
+            OnPropertyChanged(nameof(HasPlaceholderFields));
+        }
+        else
+        {
+            for (var i = 0; i < typed.Count; i++)
+            {
+                PlaceholderFields[i].Default = typed[i].Default;
+            }
+        }
+
+        HasPlaceholders = found.Count > 0;
+        var builtIns = found.Where(p => p.IsBuiltIn).Select(p => p.Name).ToList();
+        var known = builtIns.Where(TemplatePlaceholders.IsKnownBuiltIn).Select(b => "{{" + b + "}}").ToList();
+        BuiltInsNote = known.Count == 0 ? null : $"{string.Join(", ", known)} {(known.Count == 1 ? "is" : "are")} filled in on each send.";
+
+        var unknown = builtIns.Where(b => !TemplatePlaceholders.IsKnownBuiltIn(b)).ToList();
+        var missing = PlaceholderFields.Where(f => f.IsMissing).Select(f => f.Name).ToList();
+        PlaceholderError = unknown.Count > 0
+            ? $"Unknown built-in {string.Join(", ", unknown.Select(b => "{{" + b + "}}"))}. Built-ins are {string.Join(", ", TemplatePlaceholders.BuiltIns)}."
+            : missing.Count > 0
+                ? $"Fill in {string.Join(", ", missing)} to send."
+                : null;
+
+        BodyHasPlaceholders = TemplatePlaceholders.Find([Body]).Count > 0;
+        ResolvedBody = BodyHasPlaceholders ? PreviewBody : string.Empty;
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnPlaceholderValueChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is PlaceholderField field && e.PropertyName == nameof(PlaceholderField.Value))
+        {
+            _placeholderValues[field.Name] = field.Value;
+            Evaluate();
+            UpdateMassTransit();
+        }
     }
 
     internal static string ToJson(TestMessage message)

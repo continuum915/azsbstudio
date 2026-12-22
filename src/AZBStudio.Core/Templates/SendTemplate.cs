@@ -36,6 +36,13 @@ public sealed record SendTemplate
     public string Body { get; init; } = string.Empty;
 
     public DateTimeOffset SavedAt { get; init; }
+
+    /// <summary>The template the send panel loads by itself when it opens for this target. At most one per target.</summary>
+    public bool IsDefault { get; init; }
+
+    /// <summary>The name as the picker shows it.</summary>
+    [JsonIgnore]
+    public string DisplayName => IsDefault ? $"{Name} (default)" : Name;
 }
 
 /// <summary>Saved send templates, per profile and send target.</summary>
@@ -47,6 +54,9 @@ public interface ISendTemplateStore
     Task SaveAsync(Guid profileId, string target, SendTemplate saved, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid profileId, string target, string name, CancellationToken cancellationToken = default);
+
+    /// <summary>Makes the named template this target's default and clears the flag on the others; null clears it everywhere.</summary>
+    Task SetDefaultAsync(Guid profileId, string target, string? name, CancellationToken cancellationToken = default);
 
     /// <summary>Forgets every template of a deleted profile.</summary>
     Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default);
@@ -100,6 +110,22 @@ public sealed class JsonSendTemplateStore(string filePath) : ISendTemplateStore,
 
     public Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default) =>
         UpdateAsync(all => all.RemoveAll(e => e.ProfileId == profileId), cancellationToken);
+
+    public Task SetDefaultAsync(Guid profileId, string target, string? name, CancellationToken cancellationToken = default) =>
+        UpdateAsync(all =>
+        {
+            for (var i = 0; i < all.Count; i++)
+            {
+                if (all[i].ProfileId == profileId && all[i].Target == target)
+                {
+                    var isDefault = name is not null && string.Equals(all[i].Template.Name, name, StringComparison.OrdinalIgnoreCase);
+                    if (all[i].Template.IsDefault != isDefault)
+                    {
+                        all[i] = all[i] with { Template = all[i].Template with { IsDefault = isDefault } };
+                    }
+                }
+            }
+        }, cancellationToken);
 
     private async Task UpdateAsync(Action<List<Entry>> change, CancellationToken cancellationToken)
     {
@@ -171,6 +197,20 @@ public sealed class InMemorySendTemplateStore : ISendTemplateStore
     public Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default)
     {
         _all.RemoveAll(e => e.Profile == profileId);
+        return Task.CompletedTask;
+    }
+
+    public Task SetDefaultAsync(Guid profileId, string target, string? name, CancellationToken cancellationToken = default)
+    {
+        for (var i = 0; i < _all.Count; i++)
+        {
+            if (_all[i].Profile == profileId && _all[i].Target == target)
+            {
+                var isDefault = name is not null && string.Equals(_all[i].Template.Name, name, StringComparison.OrdinalIgnoreCase);
+                _all[i] = _all[i] with { Template = _all[i].Template with { IsDefault = isDefault } };
+            }
+        }
+
         return Task.CompletedTask;
     }
 }
