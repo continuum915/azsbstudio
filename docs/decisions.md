@@ -340,3 +340,8 @@ so later changes can tell what they would be undoing.
   out of a move with a note; a copy includes them.
 - **After a run** the status line says how many arrived and why the rest didn't, and the messages left behind (or in
   both places) stay checked with a tag giving the reason.
+- **"Move all…"** reads the whole sub-queue first (up to 5,000, like Resubmit all) and opens the same dialog with
+  every message chosen. It's on the Dead-letter tab, on MassTransit error and skipped queues, and in the sidebar's
+  right-click menu as "Move dead letters to…" (queues and subscriptions) and "Move all to…" (error and skipped
+  queues), which open the tab and run it there. Recent targets per profile were left out for now; suggestions cover
+  the usual cases.
