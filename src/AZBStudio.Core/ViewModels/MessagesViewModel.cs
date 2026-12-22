@@ -749,16 +749,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
         {
             var all = await ScanAsync(n => Status = $"Finding dead letters… {n:N0}", token).ConfigureAwait(true);
             var sequences = all.Messages.Select(m => m.SequenceNumber).ToList();
-            var finished = false;
-            var progress = new Progress<int>(n =>
-            {
-                if (!finished)
-                {
-                    Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
-                }
-            });
+            var progress = new StatusProgress<int>(n => Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}");
             var result = await _messages!.MoveAsync(Path, SubQueue.DeadLetter, sequences, SendTarget, TransferOptions.WithEdit(DefaultEdit), progress, token).ConfigureAwait(true);
-            finished = true;
+            progress.Finish();
             Status = DescribeTransfer("Resubmitted", result, sequences.Count, "no longer in the dead-letter queue")
                 + (all.Truncated && !result.Cancelled ? $" Only the first {MaxScan:N0} were moved; run it again for the rest." : string.Empty);
             StatusIsError = !result.Succeeded;
@@ -771,16 +764,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
     {
         await RunAsync(async token =>
         {
-            var finished = false;
-            var progress = new Progress<int>(n =>
-            {
-                if (!finished)
-                {
-                    Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}";
-                }
-            });
+            var progress = new StatusProgress<int>(n => Status = $"Resubmitting… {n:N0} of {sequences.Count:N0}");
             var result = await _messages!.MoveAsync(Path, SubQueue.DeadLetter, sequences, SendTarget, TransferOptions.WithEdit(edit), progress, token).ConfigureAwait(true);
-            finished = true;
+            progress.Finish();
             Status = DescribeTransfer("Resubmitted", result, sequences.Count, "no longer in the dead-letter queue");
             StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
@@ -806,16 +792,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
         await RunAsync(async token =>
         {
             var sequences = rows.Select(r => r.SequenceNumber).ToList();
-            var finished = false;
-            var progress = new Progress<int>(n =>
-            {
-                if (!finished)
-                {
-                    Status = $"Deleting… {n:N0}";
-                }
-            });
+            var progress = new StatusProgress<int>(n => Status = $"Deleting… {n:N0}");
             var done = await _messages!.DeleteAsync(Path, SubQueue, sequences, progress, token).ConfigureAwait(true);
-            finished = true;
+            progress.Finish();
             foreach (var row in rows)
             {
                 Remove(row);
@@ -931,19 +910,12 @@ public sealed partial class MessagesViewModel : ViewModelBase
         var verb = dialog.IsMove ? "Moved" : "Copied";
         await RunAsync(async token =>
         {
-            var finished = false;
-            var progress = new Progress<int>(n =>
-            {
-                if (!finished)
-                {
-                    Status = $"{(dialog.IsMove ? "Moving" : "Copying")}… {n:N0} of {messages.Count:N0}";
-                }
-            });
+            var progress = new StatusProgress<int>(n => Status = $"{(dialog.IsMove ? "Moving" : "Copying")}… {n:N0} of {messages.Count:N0}");
             var options = dialog.BuildOptions();
             var result = dialog.IsMove
                 ? await _messages!.MoveAsync(Path, SubQueue, [.. messages.Select(m => m.SequenceNumber)], target.Path, options, progress, token).ConfigureAwait(true)
                 : await _messages!.CopyAsync(target.Path, messages, options, progress, token).ConfigureAwait(true);
-            finished = true;
+            progress.Finish();
             Status = DescribeTransfer($"{verb} to {target.Name}:", result, messages.Count, $"no longer in {(IsDeadLetter ? "the dead-letter queue" : Path.Name)}")
                 + (truncated && !result.Cancelled ? $" Only the first {MaxScan:N0} were read; run it again for the rest." : string.Empty);
             StatusIsError = !result.Succeeded;
@@ -1033,14 +1005,10 @@ public sealed partial class MessagesViewModel : ViewModelBase
         await RunAsync(async token =>
         {
             long deleted = 0;
-            var finished = false;
-            var progress = new Progress<long>(n =>
+            var progress = new StatusProgress<long>(n =>
             {
                 deleted = Math.Max(deleted, n);
-                if (!finished)
-                {
-                    Status = $"Purging… {n:N0} deleted";
-                }
+                Status = $"Purging… {n:N0} deleted";
             });
             try
             {
@@ -1048,7 +1016,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 {
                     await Sessions.ReleaseForPurgeAsync().ConfigureAwait(true);
                     var result = await Sessions.PurgeAsync(progress, token).ConfigureAwait(true);
-                    finished = true;
+                    progress.Finish();
                     var left = await PeekManyAsync(null, BatchSize, token).ConfigureAwait(true);
                     Replace(left.Messages);
                     HasMore = left.Full;
@@ -1063,7 +1031,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 else
                 {
                     var total = await _messages!.PurgeAsync(Path, SubQueue, progress, token).ConfigureAwait(true);
-                    finished = true;
+                    progress.Finish();
                     var left = await PeekManyAsync(null, BatchSize, token).ConfigureAwait(true);
                     Replace(left.Messages);
                     HasMore = left.Full;
@@ -1073,11 +1041,12 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
             catch (OperationCanceledException)
             {
-                finished = true;
                 var left = await PeekManyAsync(null, BatchSize, CancellationToken.None).ConfigureAwait(true);
                 Replace(left.Messages);
                 HasMore = left.Full;
                 _nextPeek = left.Next;
+                // Last, so that reports still arriving during the peek count towards the total.
+                progress.Finish();
                 Status = $"Purge stopped after {deleted:N0} {Plural(deleted, "message")}.";
             }
 
