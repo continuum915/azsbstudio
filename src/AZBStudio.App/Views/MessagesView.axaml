@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:views="using:AZBStudio.App.Views"
              x:Class="AZBStudio.App.Views.MessagesView"
              x:DataType="vm:MessagesViewModel">
   <DockPanel>
@@ -20,8 +21,7 @@
           <TextBlock Classes="muted small" Text="{Binding PeekedAtText}" VerticalAlignment="Center" Margin="6,0,0,0"
                      ToolTip.Tip="When this list was read. Peek, or Refresh on the entity, reads it again." />
         </StackPanel>
-        <Button Classes="btn" Content="Receive and lock" Command="{Binding ReceiveCommand}"
-                ToolTip.Tip="Lock up to 10 messages so you can complete, abandon or dead-letter them" />
+        <Button Classes="btn" Content="{Binding ReceiveLabel}" Command="{Binding ReceiveCommand}" ToolTip.Tip="{Binding ReceiveTip}" />
         <Button Classes="btn primary" Content="{Binding ResubmitLabel}" Command="{Binding ResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
                 ToolTip.Tip="Send the checked messages back and remove them from the dead-letter queue" />
         <Button Classes="btn" Content="{Binding EditResubmitLabel}" Command="{Binding EditAndResubmitCommand}" IsVisible="{Binding IsDeadLetter}"
@@ -41,6 +41,7 @@
         <Button Classes="btn danger" Content="Purge…" Command="{Binding PurgeCommand}" ToolTip.Tip="Delete every message here" />
         <Button Classes="btn" Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding CanStop}" ToolTip.Tip="Stop part-way" />
       </WrapPanel>
+      <views:SessionBar IsVisible="{Binding HasSessions}" />
       <!-- Search -->
       <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
         <TextBox Text="{Binding FilterText}" PlaceholderText="Filter: text, subject:Order, region=EU, deliveries&gt;3, type:OrderSubmitted, -reason:TTL"
@@ -95,6 +96,7 @@
                   <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                     <Border Classes="tag mt" IsVisible="{Binding IsMassTransit}" ToolTip.Tip="MassTransit message"><TextBlock Text="MT" /></Border>
+                    <Border Classes="tag no" IsVisible="{Binding HasSession}" ToolTip.Tip="Session ID"><TextBlock Text="{Binding SessionId}" MaxWidth="220" TextTrimming="CharacterEllipsis" /></Border>
                     <Border Classes="tag err" IsVisible="{Binding HasDeadLetterReason}"><TextBlock Text="{Binding DeadLetterReason}" /></Border>
                     <Border Classes="tag warn" IsVisible="{Binding IsLocked}"><TextBlock Text="locked" /></Border>
                     <Border Classes="tag no" IsVisible="{Binding IsScheduled}" ToolTip.Tip="Waiting for its scheduled time; it's on the Scheduled tab too"><TextBlock Text="{Binding ScheduledTag}" /></Border>

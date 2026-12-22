@@ -376,3 +376,21 @@ so later changes can tell what they would be undoing.
   right-click menu as "Move dead letters to…" (queues and subscriptions) and "Move all to…" (error and skipped
   queues), which open the tab and run it there. Recent targets per profile were left out for now; suggestions cover
   the usual cases.
+
+## Sessions
+
+- **Looking never locks a session.** Session IDs come from the SDK's `GetMessageSessionsAsync` (7.21+), and messages from
+  the ordinary peek, which works on session-enabled entities. Peeking a single session through the SDK means accepting
+  it, which would stall its consumer, so a picked session is found by reading on past other sessions' messages. That's
+  slower for a session deep in a large queue; Stop ends it.
+- **The list holds sessions with messages or stored state**, up to 1,000; "Enter ID" opens any other. If listing fails,
+  the IDs seen in peeked messages are offered instead.
+- **Receiving holds one session at a time.** With no session picked it takes the next one the broker offers, waiting 5
+  seconds. The bar shows who is held and until when, with Renew and Release. The lock isn't renewed by itself, so a
+  forgotten session goes back to its consumers. Receiving again releases first, so unsettled messages come round again
+  in order.
+- **State needs the session's lock**, so reading it takes the lock for a moment and is off on read-only profiles. A save
+  or clear is refused if the state changed since it was read. Text state is shown exactly as stored; binary state can be
+  cleared but not edited.
+- **Purge goes session by session**, eight at a time, skipping (and counting) sessions other consumers hold. State is kept.
+- **Dead-letter queues have no sessions**, so they keep the ordinary tools; a resubmitted message keeps its session ID.

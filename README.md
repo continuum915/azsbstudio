@@ -22,6 +22,9 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   export the matches (or checked messages) to JSON.
 - Replay: resend a peeked message as it is, or "Edit and send" it from Routing & send.
 - Saved send templates per entity and profile: save the send panel under a name and load it again later.
+- Sessions: queues and subscriptions that require sessions list their session IDs, show one session's messages, lock a
+  session to receive and settle from it, read, change or clear its stored state, and purge one session or all of them.
+  Looking never locks a session.
 - Live counts: a dashboard of active, dead-letter, scheduled and transfer dead-letter counts for every queue and
   subscription (and scheduled counts for topics on Azure), refreshed on a timer, with change since the last refresh, a
   sparkline and spikes highlighted. A scheduled count opens that entity's scheduled messages.
@@ -112,7 +115,8 @@ They send, peek, receive, settle, resubmit and purge real messages, follow the s
 entities, and restart the container. `MassTransitEmulatorTests` send MassTransit messages through the sample's
 message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one.
 `DeadLetterEmulatorTests` dead-letter 300 messages on a queue of their own and check edited and bulk resubmit,
-selected delete, search, export, resend and the live counts dashboard. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+selected delete, search, export, resend and the live counts dashboard. `SessionEmulatorTests` create a session-enabled
+queue and subscription and check listing, locking, settling, state and purge. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 

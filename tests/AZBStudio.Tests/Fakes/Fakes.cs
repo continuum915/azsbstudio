@@ -271,6 +271,12 @@ internal static class Entities
 
 internal sealed class FakeMessageService : IMessageService
 {
+    public FakeMessageService() => SessionFake = new FakeSessionService(this);
+
+    public FakeSessionService SessionFake { get; }
+
+    public ISessionService Sessions => SessionFake;
+
     public List<(EntityPath Path, OutgoingMessage Message)> Sent { get; } = [];
 
     public Dictionary<(EntityPath, SubQueue), List<ServiceBusMessageView>> Store { get; } = [];
@@ -449,6 +455,100 @@ internal sealed class FakeMessageService : IMessageService
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>Sessions over the fake message store: messages belong to a session by their session ID.</summary>
+internal sealed class FakeSessionService(FakeMessageService messages) : ISessionService
+{
+    /// <summary>Sessions another consumer holds.</summary>
+    public HashSet<string> InUse { get; } = [];
+
+    public Dictionary<string, byte[]> State { get; } = [];
+
+    /// <summary>Sessions this app has locked and not released.</summary>
+    public HashSet<string> Locked { get; } = [];
+
+    public int Accepts { get; private set; }
+
+    public Exception? ListError { get; set; }
+
+    public DateTimeOffset LockedUntil { get; set; } = DateTimeOffset.UtcNow.AddMinutes(1);
+
+    private IEnumerable<string> WithMessages(EntityPath path) => messages.Queue(path).Select(m => m.SessionId!).Distinct();
+
+    public Task<IReadOnlyList<string>> ListAsync(EntityPath path, int max, CancellationToken cancellationToken = default) =>
+        ListError is not null
+            ? Task.FromException<IReadOnlyList<string>>(ListError)
+            : Task.FromResult<IReadOnlyList<string>>([.. WithMessages(path).Union(State.Keys).Take(max)]);
+
+    public Task<ISessionLock?> AcceptAsync(EntityPath path, string? sessionId, TimeSpan maxWait, CancellationToken cancellationToken = default)
+    {
+        var id = sessionId ?? WithMessages(path).FirstOrDefault(s => !InUse.Contains(s) && !Locked.Contains(s));
+        if (id is null)
+        {
+            return Task.FromResult<ISessionLock?>(null);
+        }
+
+        if (InUse.Contains(id) || !Locked.Add(id))
+        {
+            return Task.FromException<ISessionLock?>(SessionException.InUse(id));
+        }
+
+        Accepts++;
+        return Task.FromResult<ISessionLock?>(new Lock(this, path, id));
+    }
+
+    public Task<SessionPurgeResult> PurgeAsync(EntityPath path, string? sessionId, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var ids = sessionId is not null ? [sessionId] : WithMessages(path).ToList();
+        var free = ids.Where(i => !InUse.Contains(i) && !Locked.Contains(i)).ToList();
+        var n = messages.Queue(path).RemoveAll(m => free.Contains(m.SessionId!));
+        return Task.FromResult(new SessionPurgeResult(n, ids.Count - free.Count));
+    }
+
+    private sealed class Lock(FakeSessionService owner, EntityPath path, string id) : ISessionLock
+    {
+        public string SessionId => id;
+
+        public DateTimeOffset LockedUntil => owner.LockedUntil;
+
+        public Task<IReadOnlyList<ServiceBusMessageView>> ReceiveAsync(int maxMessages, TimeSpan maxWait, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ServiceBusMessageView>>([.. owner.Messages.Queue(path).Where(m => m.SessionId == id).Take(maxMessages).Select(m => m with { LockToken = $"lock-{m.SequenceNumber}" })]);
+
+        public Task SettleAsync(ServiceBusMessageView message, SettleAction action, CancellationToken cancellationToken = default) =>
+            owner.Messages.SettleAsync(message, action, cancellationToken);
+
+        public Task<ReadOnlyMemory<byte>?> GetStateAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(owner.State.TryGetValue(id, out var s) ? s : (ReadOnlyMemory<byte>?)null);
+
+        public Task SetStateAsync(ReadOnlyMemory<byte>? state, CancellationToken cancellationToken = default)
+        {
+            if (state is { } bytes)
+            {
+                owner.State[id] = bytes.ToArray();
+            }
+            else
+            {
+                owner.State.Remove(id);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task RenewAsync(CancellationToken cancellationToken = default)
+        {
+            owner.LockedUntil = owner.LockedUntil.AddMinutes(1);
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            owner.Locked.Remove(id);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private FakeMessageService Messages => messages;
 }
 
 /// <summary>A clock that stays where it's put, in a fixed time zone.</summary>

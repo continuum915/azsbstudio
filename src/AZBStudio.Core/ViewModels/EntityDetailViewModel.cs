@@ -74,7 +74,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
             Func<EntityPath, bool>? duplicateDetection = routing is null ? null : p => HasDuplicateDetection(routing.Graph, p);
             Func<MoveContext>? Targets(SubQueue subQueue) => routing is null ? null : () => MoveContext.From(routing.Graph, routing.Topology, row.Path, subQueue);
             Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template,
-                editAndSend, duplicateDetection, () => Row.Counts, moveContext: Targets(SubQueue.None));
+                editAndSend, duplicateDetection, () => Row.Counts, requiresSession: receivable?.RequiresSession == true, moveContext: Targets(SubQueue.None));
             DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template,
                 editAndSend, duplicateDetection, () => Row.Counts, moveContext: Targets(SubQueue.DeadLetter));
         }
