@@ -301,6 +301,10 @@ so later changes can tell what they would be undoing.
   `MT-Redelivery-Count`) are dropped when asked, so a retried message starts afresh.
 - **The SDK-free `TransferRunner`** holds the batch logic, so failed sends, partial sends, lost locks and stops are
   unit-tested without a broker.
+- **A scan doesn't call messages gone while peek still sees them.** After three quiet rounds it peeks for the ones
+  still wanted; if any are there (typically released moments ago by an earlier scan and not handed out again yet), it
+  keeps waiting, up to about a minute more. Seen as an intermittent "found 0" in the dead-letter emulator test when a
+  delete followed a resubmit straight away.
 
 ## Sessions
 

@@ -312,6 +312,7 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         {
             var held = new List<ServiceBusReceivedMessage>();
             var seen = new HashSet<long>();
+            var extraWaits = 0;
             try
             {
                 var emptyRounds = 0;
@@ -346,6 +347,16 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
                     // through: the rest are gone. Three quiet rounds of 5 s, because the emulator (and a busy
                     // namespace) can pause between batches.
                     emptyRounds = fresh ? 0 : emptyRounds + 1;
+
+                    // Before calling the rest gone, peek for them: messages another receiver just released (an earlier
+                    // scan's abandons) can take a while to be handed out again, and peek sees them meanwhile. Wait for
+                    // them a little longer rather than report them missing.
+                    if (emptyRounds == 3 && wanted.Count > 0 && extraWaits < MaxExtraWaits
+                        && await AnyStillThereAsync(receiver, wanted, cancellationToken).ConfigureAwait(false))
+                    {
+                        extraWaits++;
+                        emptyRounds = 2;
+                    }
                     if (hits.Count > 0 && !await act(receiver, hits).ConfigureAwait(false))
                     {
                         break;
@@ -358,6 +369,40 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             }
 
             return wanted;
+        }
+    }
+
+    /// <summary>Extra 5-second rounds a scan waits for messages that peek still shows (about a minute).</summary>
+    private const int MaxExtraWaits = 12;
+
+    /// <summary>True when a peek still finds any of <paramref name="wanted"/>, locked or not.</summary>
+    private static async Task<bool> AnyStillThereAsync(ServiceBusReceiver receiver, HashSet<long> wanted, CancellationToken cancellationToken)
+    {
+        try
+        {
+            long from = wanted.Min();
+            var last = wanted.Max();
+            while (from <= last)
+            {
+                var page = await receiver.PeekMessagesAsync(250, from, cancellationToken).ConfigureAwait(false);
+                if (page.Count == 0)
+                {
+                    return false;
+                }
+
+                if (page.Any(m => wanted.Contains(m.SequenceNumber)))
+                {
+                    return true;
+                }
+
+                from = page.Max(m => m.SequenceNumber) + 1;
+            }
+
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
