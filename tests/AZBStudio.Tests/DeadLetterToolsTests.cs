@@ -169,9 +169,9 @@ public sealed class DeadLetterToolsTests : IDisposable
 
         await vm.EditAndResubmitCommand.ExecuteAsync(null);
 
-        var call = Assert.Single(_service.Resubmits);
+        var call = Assert.Single(_service.Moves);
         Assert.Equal([1L, 3L], call.Sequences);
-        Assert.Equal(true, call.Edit!.SetProperties["retried"]);
+        Assert.Equal(true, call.Options.Edit!.SetProperties["retried"]);
         Assert.All(_service.Sent, s => Assert.Equal(true, s.Message.ApplicationProperties["retried"]));
     }
 
@@ -182,7 +182,7 @@ public sealed class DeadLetterToolsTests : IDisposable
         var vm = Create(SubQueue.DeadLetter);
         await vm.PeekCommand.ExecuteAsync(null);
         await vm.EditAndResubmitCommand.ExecuteAsync(null);
-        Assert.Empty(_service.Resubmits);
+        Assert.Empty(_service.Moves);
         Assert.Single(vm.Messages);
     }
 
@@ -197,7 +197,7 @@ public sealed class DeadLetterToolsTests : IDisposable
         await vm.ResubmitAllCommand.ExecuteAsync(null);
 
         Assert.Contains("all 130 messages", _dialogs.Confirmations[0], StringComparison.Ordinal);
-        Assert.Equal(130, Assert.Single(_service.Resubmits).Sequences.Count);
+        Assert.Equal(130, Assert.Single(_service.Moves).Sequences.Count);
         Assert.Empty(_service.Queue(Orders, SubQueue.DeadLetter));
         Assert.Equal("Resubmitted 130 messages.", vm.Status);
         Assert.True(vm.IsEmpty);
@@ -226,7 +226,7 @@ public sealed class DeadLetterToolsTests : IDisposable
         await vm.ResubmitCommand.ExecuteAsync(null);
 
         Assert.Contains("duplicate detection on", _dialogs.Confirmations[0], StringComparison.Ordinal);
-        Assert.True(_service.Resubmits[0].Edit!.NewMessageId);
+        Assert.True(_service.Moves[0].Options.Edit!.NewMessageId);
         Assert.NotEqual("m1", _service.Sent[0].Message.MessageId);
     }
 

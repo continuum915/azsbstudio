@@ -44,15 +44,27 @@ public sealed record MessageEdit
 
     /// <summary>
     /// A copy of <paramref name="message"/> to send again, with <paramref name="edit"/> applied. The dead-letter
-    /// reason and description are dropped. TTL, scheduling and reply-to aren't carried.
+    /// reason and description are dropped, and so is any schedule.
     /// </summary>
-    public static OutgoingMessage ToOutgoing(ServiceBusMessageView message, MessageEdit? edit = null)
+    public static OutgoingMessage ToOutgoing(ServiceBusMessageView message, MessageEdit? edit = null) =>
+        ToOutgoing(message, TransferOptions.WithEdit(edit));
+
+    /// <summary>
+    /// A copy of <paramref name="message"/> to move or copy elsewhere. Keeps what the producer set (body, IDs, subject,
+    /// content type, reply-to, To, time to live, application properties); drops the dead-letter reason, the schedule,
+    /// and MassTransit's fault headers when <paramref name="options"/> asks.
+    /// </summary>
+    public static OutgoingMessage ToOutgoing(ServiceBusMessageView message, TransferOptions options)
     {
         ArgumentNullException.ThrowIfNull(message);
-        edit ??= new MessageEdit();
+        ArgumentNullException.ThrowIfNull(options);
+        var edit = options.Edit ?? new MessageEdit();
         var properties = new Dictionary<string, object?>(message.ApplicationProperties, StringComparer.Ordinal);
-        properties.Remove("DeadLetterReason");
-        properties.Remove("DeadLetterErrorDescription");
+        foreach (var name in options.PropertiesToDrop(message.ApplicationProperties.Keys))
+        {
+            properties.Remove(name);
+        }
+
         foreach (var name in edit.RemoveProperties)
         {
             properties.Remove(name);
@@ -70,6 +82,10 @@ public sealed record MessageEdit
             CorrelationId = Apply(edit.CorrelationId, message.CorrelationId),
             SessionId = Apply(edit.SessionId, message.SessionId),
             ContentType = Apply(edit.ContentType, message.ContentType),
+            ReplyTo = message.ReplyTo,
+            ReplyToSessionId = message.ReplyToSessionId,
+            To = message.To,
+            TimeToLive = message.TimeToLive,
             ApplicationProperties = properties,
         };
     }
