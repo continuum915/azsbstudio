@@ -1,4 +1,5 @@
 using AZBStudio.Core.Cache;
+using AZBStudio.Core.Capture;
 using AZBStudio.Core.Comparison;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Profiles;
@@ -110,6 +111,10 @@ public sealed class CompareTests : IDisposable
 
         Assert.Equal([EntityKind.Topic, EntityKind.Queue], result.Entities.OrderBy(e => e.State).Select(e => e.OtherKind!.Value));
     }
+
+    [Fact]
+    public void Temporary_capture_subscriptions_are_left_out() =>
+        Assert.Equal("t", Assert.Single(Compare([Topic("t"), Sub("t", CaptureSubscription.NewName())], [Topic("t")]).Entities).Path.ToString());
 
     // ---- Rules ----
 

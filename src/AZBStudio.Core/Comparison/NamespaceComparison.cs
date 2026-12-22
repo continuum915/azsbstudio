@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using AZBStudio.Core.Capture;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.ViewModels;
 
@@ -105,7 +106,8 @@ public sealed record NamespaceComparison(IReadOnlyList<EntityComparison> Entitie
         var index = new Dictionary<string, EntityDescriptor>(StringComparer.OrdinalIgnoreCase);
         foreach (var entity in side.Entities)
         {
-            if (entity.Path.Kind != EntityKind.Rule && !(entity.Path.Topic is { } topic && unreadTopics.Contains(topic)))
+            // A capture's or live tail's temporary subscription is gone again in a moment.
+            if (entity.Path.Kind != EntityKind.Rule && !CaptureSubscription.Is(entity.Path) && !(entity.Path.Topic is { } topic && unreadTopics.Contains(topic)))
             {
                 index[Key(entity.Path)] = entity;
             }
