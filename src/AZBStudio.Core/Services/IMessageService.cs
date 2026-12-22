@@ -109,4 +109,10 @@ public interface IMessageService : IAsyncDisposable
     /// By default each call goes through this service's own methods.
     /// </summary>
     IMessageReader OpenReader(EntityPath path) => new PerCallMessageReader(this, path);
+
+    /// <summary>
+    /// Opens a sender that keeps its link between calls, for sending to a queue or topic over and over (a bulk send).
+    /// By default each call goes through <see cref="SendAsync"/>.
+    /// </summary>
+    IMessageSender OpenSender(EntityPath path) => new PerCallMessageSender(this, path);
 }

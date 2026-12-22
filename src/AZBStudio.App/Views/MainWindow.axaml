@@ -271,6 +271,17 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border Classes="banner" Classes.error="{Binding BulkSend.Failed}" Classes.mt="{Binding !BulkSend.Failed}" IsVisible="{Binding BulkSend.HasStatus}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding BulkSend.Status}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <Button Classes="btn sm" Content="Stop" Command="{Binding BulkSend.StopCommand}" IsVisible="{Binding BulkSend.IsRunning}" ToolTip.Tip="Stop after the messages being sent now" />
+            <Button Classes="btn sm" Content="{Binding BulkSend.RestLabel}" Command="{Binding BulkSend.SendRestCommand}" IsVisible="{Binding BulkSend.HasRest}"
+                    ToolTip.Tip="Go on with the messages that weren't sent, at the same rate and numbered on from there" />
+            <Button Classes="btn ghost sm" Content="Dismiss" Command="{Binding BulkSend.DismissCommand}" IsVisible="{Binding BulkSend.IsDone}" />
+          </StackPanel>
+        </Grid>
+      </Border>
       <Border Classes="banner emu" IsVisible="{Binding IsEmulatorConnected}">
         <WrapPanel ItemSpacing="10" LineSpacing="6">
           <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"

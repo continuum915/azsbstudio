@@ -515,6 +515,16 @@ public sealed partial class ServiceBusMessageService(ServiceBusClient client) : 
         return total;
     }
 
+    public IMessageSender OpenSender(EntityPath path) => new BatchSender(client.CreateSender(SendTarget(path)));
+
+    private sealed class BatchSender(ServiceBusSender sender) : IMessageSender
+    {
+        public Task SendAsync(IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default) =>
+            SendAllAsync(sender, [.. messages.Select(ToSdkMessage)], cancellationToken);
+
+        public ValueTask DisposeAsync() => sender.DisposeAsync();
+    }
+
     public IMessageReader OpenReader(EntityPath path) =>
         new ServiceBusMessageReader(CreateReceiver(path, Core.Messaging.SubQueue.None, SdkReceiveMode.PeekLock));
 

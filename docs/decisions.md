@@ -527,3 +527,23 @@ so later changes can tell what they would be undoing.
 - **More than 100 messages to Azure needs the target's name typed**, like a large move.
 - **Checked without an emulator:** the file round trip is tested through the SDK's own message types.
   `ImportEmulatorTests` covers the live path but hadn't been run when this was written.
+
+## Sending one message many times
+
+- **"Send many" is an option in the send panel,** beside Send later, not a separate screen: it's the same message,
+  template and placeholders, with a count and a rate. The two can't be combined.
+- **`{{$number}}` is the message's place in the run.** It's 1 in a single send, so a template works either way.
+- **Every message gets its own message ID** unless the JSON sets one, so duplicate detection keeps them all. An ID that
+  comes out the same in every message is pointed out when the target detects duplicates.
+- **The message is fixed when the run starts.** `MessageComposer` is a copy of the panel, so editing the panel can't
+  change messages half-way. Built-ins are filled in just before each batch goes, so times are right in a long run.
+- **Batches of up to 100 over one open link.** With a rate, each message is due at its own moment and what's due goes
+  together. A slow link is caught up with by at most a second's worth, so a pause doesn't end in a burst.
+- **50 a second to start with on Azure, no limit on the emulator.** A Standard namespace has about 1,000 operations a
+  second for everything on it. More than 100 messages to Azure needs the entity's name typed, like a large import.
+- **A busy namespace gets time** (2, 5, 10, 20, then 30 seconds in a row) before the run gives up. Any other failure stops
+  it at once: the messages come from one template, so the next would most likely fail the same way. "Send the other N"
+  goes on from the next number. After a timeout it says the last few may have arrived, because nobody can tell.
+- **The run belongs to the window, one at a time.** Progress and Stop are in the bar over the window, as for an import,
+  so you can watch the consumer's queue meanwhile. Switching profile stops it after the batch being sent.
+- **Checked without an emulator.** `BulkSendEmulatorTests` covers the live path but hadn't been run when this was written.

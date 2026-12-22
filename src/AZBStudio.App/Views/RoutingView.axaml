@@ -334,6 +334,26 @@
           </StackPanel>
         </StackPanel>
 
+        <!-- Send many -->
+        <StackPanel Spacing="6">
+          <CheckBox IsChecked="{Binding IsBulk}" Content="Send many"
+                    ToolTip.Tip="Send this message a number of times, with new built-in values in each. Can't be combined with Send later." />
+          <StackPanel Spacing="6" IsVisible="{Binding IsBulk}" Margin="26,0,0,0">
+            <Grid ColumnDefinitions="*,10,*" RowDefinitions="Auto,Auto">
+              <TextBlock Classes="muted small" Text="How many" />
+              <TextBox Grid.Row="1" Text="{Binding BulkCountText}" AutomationProperties.Name="How many messages" />
+              <TextBlock Grid.Column="2" Classes="muted small" Text="Per second, at most" />
+              <TextBox Grid.Column="2" Grid.Row="1" Text="{Binding BulkRateText}" PlaceholderText="no limit" AutomationProperties.Name="Messages per second, at most" />
+            </Grid>
+            <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding BulkPreview}"
+                       IsVisible="{Binding BulkPreview, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Classes="small" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Text="{Binding BulkWarning}"
+                       IsVisible="{Binding BulkWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding BulkError}"
+                       IsVisible="{Binding BulkError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </StackPanel>
+        </StackPanel>
+
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
           <Button Classes="btn primary" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                   ToolTip.Tip="{Binding SendDisabledReason}" />
