@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Cache;
+using AZBStudio.Core.Capture;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
@@ -31,6 +32,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private readonly IScheduledLog? _scheduledLog;
     private readonly IViewFilterStore _viewFilters;
     private readonly ISidebarLayoutStore _layouts;
+    private readonly ICaptureStore? _captureStore;
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
@@ -50,8 +52,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ISendTemplateStore? templates = null,
         IScheduledLog? scheduledLog = null,
         IViewFilterStore? viewFilters = null,
-        ISidebarLayoutStore? sidebarLayouts = null)
+        ISidebarLayoutStore? sidebarLayouts = null,
+        ICaptureStore? captures = null)
     {
+        _captureStore = captures;
         _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
         _layouts = sidebarLayouts ?? new InMemorySidebarLayoutStore();
         Browser.ViewFilterChanged += (_, _) => _ = OnViewFilterChangedAsync();
@@ -88,7 +92,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
     [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand),
-        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
+        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -113,9 +117,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public bool IsDashboardOpen => Dashboard is not null;
 
-    public bool ShowDetail => Detail is not null && RoutingMap is null && Dashboard is null;
+    public bool ShowDetail => Detail is not null && RoutingMap is null && Dashboard is null && !IsCaptureOpen;
 
-    public bool ShowEmptyState => Detail is null && RoutingMap is null && Dashboard is null;
+    public bool ShowEmptyState => Detail is null && RoutingMap is null && Dashboard is null && !IsCaptureOpen;
 
     partial void OnDashboardChanged(DashboardViewModel? oldValue, DashboardViewModel? newValue)
     {
@@ -142,6 +146,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         RoutingMap = null;
+        IsCaptureOpen = false;
         Browser.SelectedRow = null;
         Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled, isShown: Browser.IsShownForCounts);
     }
@@ -174,6 +179,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private void OpenRoutingMap()
     {
         Dashboard = null;
+        IsCaptureOpen = false;
         Browser.SelectedRow = null;
         RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         RoutingProblemCount = RoutingMap.Problems.Count;
@@ -187,6 +193,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         RoutingMap = null;
         Dashboard = null;
+        IsCaptureOpen = false;
         if (!Browser.Reveal(path))
         {
             StatusMessage = $"{path} isn't in this namespace.";
@@ -253,8 +260,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
-        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand),
-        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
+        nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand), nameof(OpenCaptureCommand),
+        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -430,6 +437,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             await _scheduledLog.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
         }
 
+        // A running capture still has its file open, so stop it first.
+        if (ConnectedProfile?.Id == profile.Profile.Id)
+        {
+            await CloseCapturesAsync().ConfigureAwait(true);
+        }
+
+        if (_captureStore is not null)
+        {
+            await _captureStore.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
+        }
+
         await _viewFilters.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
         await _layouts.DeleteProfileAsync(profile.Profile.Id).ConfigureAwait(true);
 
@@ -521,6 +539,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
             _counts.EntityNotFound += OnEntityNotFound;
             StartBackgroundLoops();
+            await OpenCapturesAsync(_connection, token).ConfigureAwait(true);
             await SyncAsync(token).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (!Superseded())
@@ -560,6 +579,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _counts = null;
         }
 
+        await CloseCapturesAsync().ConfigureAwait(true);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(true);
@@ -789,7 +809,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRelayCommand[] commands =
         [
             RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
-            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, MoveDeadLettersCommand, MoveAllMessagesCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand,
         ];
         foreach (var command in commands)
         {
@@ -815,6 +835,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         RoutingMap = null;
         Dashboard = null;
+        IsCaptureOpen = false;
         var routing = row.IsRemoved || row.IsRule
             ? null
             : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled);
@@ -916,6 +937,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _backgroundCts?.Cancel();
         _backgroundCts?.Dispose();
         _counts?.Dispose();
+        await CloseCapturesAsync().ConfigureAwait(false);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(false);
@@ -1198,7 +1220,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         try
         {
-            var entities = LiveDescriptors().ToList();
+            // A capture's temporary subscription isn't part of the setup.
+            var entities = LiveDescriptors().Where(e => !CaptureSubscription.Is(e.Path)).ToList();
             await _emulator.SaveToConfigAsync(profile, entities, cancellationToken).ConfigureAwait(true);
             StatusMessage = $"Saved {entities.Count(e => e.Path.Kind != EntityKind.Subscription)} queues and topics to {profile.ConfigJsonPath}.";
         }
