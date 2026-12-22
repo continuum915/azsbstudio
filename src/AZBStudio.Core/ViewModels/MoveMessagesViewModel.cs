@@ -349,8 +349,11 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
 
     private bool IsSameAsSource(MoveTarget t) => SubQueue == SubQueue.None && t.Path == SendTarget;
 
-    /// <summary>A scheduled message can't be received before its time, and a deferred one isn't reached by the scan.</summary>
-    private bool CannotMove(ServiceBusMessageView m) => m.IsScheduledAt(_now) || m.State == MessageState.Deferred;
+    /// <summary>A scheduled message can't be received before its time.</summary>
+    private bool CannotMove(ServiceBusMessageView m) => m.IsScheduledAt(_now);
+
+    /// <summary>Deferred messages are fetched by sequence number, so they need no scan and none passes over them.</summary>
+    private static bool IsScanned(ServiceBusMessageView m) => m.State != MessageState.Deferred;
 
     /// <summary>The messages that will actually be sent: for a move, those that can be received.</summary>
     public IReadOnlyList<ServiceBusMessageView> ToSend => IsMove ? [.. _chosen.Where(m => !CannotMove(m))] : _chosen;
@@ -360,14 +363,19 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
     /// <summary>Unchosen messages ahead of the chosen ones in an active queue: the scan passes them, adding a delivery.</summary>
     private List<ServiceBusMessageView> PassedOver()
     {
-        if (!IsMove || SubQueue != SubQueue.None || ToSend.Count == 0)
+        if (!IsMove || SubQueue != SubQueue.None)
         {
             return [];
         }
 
-        var chosen = ToSend.Select(m => m.SequenceNumber).ToHashSet();
+        var chosen = ToSend.Where(IsScanned).Select(m => m.SequenceNumber).ToHashSet();
+        if (chosen.Count == 0)
+        {
+            return [];
+        }
+
         var last = chosen.Max();
-        return [.. _loaded.Where(m => m.SequenceNumber < last && !chosen.Contains(m.SequenceNumber) && !CannotMove(m))];
+        return [.. _loaded.Where(m => m.SequenceNumber < last && !chosen.Contains(m.SequenceNumber) && IsScanned(m) && !CannotMove(m))];
     }
 
     /// <summary>Reasons the button stays off.</summary>
@@ -439,7 +447,13 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
 
             if (Skipped > 0)
             {
-                notes.Add($"{Skipped} scheduled or deferred {Plural(Skipped, "message")} can't be moved and will be left where {(Skipped == 1 ? "it is" : "they are")}.");
+                notes.Add($"{Skipped} scheduled {Plural(Skipped, "message")} can't be moved and will be left where {(Skipped == 1 ? "it is" : "they are")}.");
+            }
+
+            var deferred = IsMove ? ToSend.Count(m => !IsScanned(m)) : 0;
+            if (deferred > 0)
+            {
+                notes.Add($"{deferred} of these {(deferred == 1 ? "is" : "are")} deferred. A consumer waiting to pick {(deferred == 1 ? "it" : "them")} up by sequence number won't find {(deferred == 1 ? "it" : "them")} any more.");
             }
 
             var passed = PassedOver().Count;

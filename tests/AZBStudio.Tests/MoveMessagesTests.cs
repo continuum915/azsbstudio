@@ -155,10 +155,22 @@ public sealed class MoveMessagesTests : IAsyncDisposable
 
         Assert.Equal([2L], dialog.ToSend.Select(m => m.SequenceNumber));
         Assert.Equal("Move 1", dialog.ConfirmLabel);
-        Assert.Contains(dialog.Notes, n => n.StartsWith("1 scheduled or deferred message can't be moved", StringComparison.Ordinal));
+        Assert.Contains(dialog.Notes, n => n.StartsWith("1 scheduled message can't be moved", StringComparison.Ordinal));
 
         dialog.IsCopy = true;
         Assert.Equal(2, dialog.ToSend.Count);
+    }
+
+    [Fact]
+    public void Deferred_messages_move_without_passing_over_others()
+    {
+        var active = FakeMessageService.Message(1);
+        var deferred = FakeMessageService.Message(2) with { State = MessageState.Deferred };
+        var dialog = Dialog(ErrorQueue, SubQueue.None, [deferred], loaded: [active, deferred]);
+
+        Assert.Equal([2L], dialog.ToSend.Select(m => m.SequenceNumber));
+        Assert.Contains(dialog.Notes, n => n.StartsWith("1 of these is deferred.", StringComparison.Ordinal));
+        Assert.DoesNotContain(dialog.Notes, n => n.Contains("one more delivery", StringComparison.Ordinal));
     }
 
     [Fact]
