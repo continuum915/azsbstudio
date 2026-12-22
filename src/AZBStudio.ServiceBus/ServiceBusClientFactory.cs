@@ -7,10 +7,13 @@ using Azure.Messaging.ServiceBus.Administration;
 
 namespace AZBStudio.ServiceBus;
 
+/// <summary>The clients for one profile. <paramref name="Pacer"/> spaces out the management requests on Azure; null on the emulator.</summary>
+internal sealed record ServiceBusClients(ServiceBusClient Messaging, ServiceBusAdministrationClient Administration, RequestPacer? Pacer);
+
 /// <summary>Builds the messaging and administration clients for a profile.</summary>
 public sealed class ServiceBusClientFactory(ISecretStore secrets)
 {
-    public async Task<(ServiceBusClient Messaging, ServiceBusAdministrationClient Administration)> CreateAsync(
+    internal async Task<ServiceBusClients> CreateAsync(
         ConnectionProfile profile,
         string? secretOverride = null,
         CancellationToken cancellationToken = default)
@@ -22,15 +25,20 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
             case EmulatorProfile emulator:
                 {
                     var key = await RequireSecretAsync(profile, secretOverride, cancellationToken).ConfigureAwait(false);
-                    return (
+                    return new ServiceBusClients(
                         new ServiceBusClient(EmulatorConnectionStrings.ForMessaging(emulator, key)),
-                        new ServiceBusAdministrationClient(EmulatorConnectionStrings.ForAdministration(emulator, key), AdminOptions()));
+                        new ServiceBusAdministrationClient(EmulatorConnectionStrings.ForAdministration(emulator, key), AdminOptions()),
+                        null);
                 }
 
             case AzureProfile { AuthMode: AzureAuthMode.ConnectionString }:
                 {
                     var connectionString = await RequireSecretAsync(profile, secretOverride, cancellationToken).ConfigureAwait(false);
-                    return (new ServiceBusClient(connectionString), new ServiceBusAdministrationClient(connectionString, AdminOptions()));
+                    var pacer = new RequestPacer(TimeProvider.System);
+                    return new ServiceBusClients(
+                        new ServiceBusClient(connectionString),
+                        new ServiceBusAdministrationClient(connectionString, AzureAdminOptions(pacer)),
+                        pacer);
                 }
 
             case AzureProfile { AuthMode: AzureAuthMode.EntraId } azure:
@@ -41,9 +49,11 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
                     }
 
                     var credential = CreateCredential(azure);
-                    return (
+                    var pacer = new RequestPacer(TimeProvider.System);
+                    return new ServiceBusClients(
                         new ServiceBusClient(azure.FullyQualifiedNamespace, credential),
-                        new ServiceBusAdministrationClient(azure.FullyQualifiedNamespace, credential, AdminOptions()));
+                        new ServiceBusAdministrationClient(azure.FullyQualifiedNamespace, credential, AzureAdminOptions(pacer)),
+                        pacer);
                 }
 
             default:
@@ -59,6 +69,15 @@ public sealed class ServiceBusClientFactory(ISecretStore secrets)
         options.Retry.Delay = TimeSpan.FromMilliseconds(400);
         options.Retry.MaxDelay = TimeSpan.FromSeconds(3);
         options.Retry.NetworkTimeout = TimeSpan.FromSeconds(30);
+        return options;
+    }
+
+    /// <summary>On Azure, requests are also paced and a throttled one gets more time (see <see cref="ManagementRetryPolicy"/>).</summary>
+    internal static ServiceBusAdministrationClientOptions AzureAdminOptions(RequestPacer pacer, TimeProvider? time = null)
+    {
+        var options = AdminOptions();
+        options.RetryPolicy = new ManagementRetryPolicy();
+        options.AddPolicy(new ManagementRequestPolicy(pacer, time ?? TimeProvider.System), HttpPipelinePosition.PerRetry);
         return options;
     }
 

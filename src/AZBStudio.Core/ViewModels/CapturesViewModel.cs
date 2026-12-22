@@ -88,7 +88,7 @@ public sealed partial class CapturesViewModel(
 #pragma warning disable CA1031 // Tried again on the next connect.
             catch (Exception ex)
             {
-                System.Diagnostics.Trace.WriteLine($"Removing {capture.LeftoverSubscription} failed: {ex}");
+                Diagnostics.AppLog.Failure($"Removing {capture.LeftoverSubscription} failed", ex);
             }
 #pragma warning restore CA1031
         }

@@ -118,6 +118,12 @@ public sealed class SqliteEntityCache(Func<Guid, string> databasePath) : IEntity
             cancellationToken, P("$path", Key(path)), P("$at", Format(removedAt))).ConfigureAwait(false);
     }
 
+    public async Task ForgetAsync(Guid profileId, EntityPath path, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(profileId, cancellationToken).ConfigureAwait(false);
+        await ExecAsync(connection, null, "DELETE FROM entity WHERE path = $path", cancellationToken, P("$path", Key(path))).ConfigureAwait(false);
+    }
+
     public async Task MarkSeenAsync(Guid profileId, IReadOnlyCollection<EntityPath> paths, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(paths);

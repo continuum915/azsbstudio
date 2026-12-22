@@ -71,7 +71,7 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                   </WrapPanel>
-                  <TextBlock Classes="muted" Margin="26,0,0,0" Text="No subscriptions: messages sent here are dropped." IsVisible="{Binding !HasLines}" />
+                  <TextBlock Classes="muted" Margin="26,0,0,0" Text="{Binding EmptyText}" IsVisible="{Binding !HasLines}" />
                   <ItemsControl ItemsSource="{Binding Lines}" Margin="18,0,0,0">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:MapLine">

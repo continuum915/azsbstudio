@@ -9,6 +9,12 @@ namespace AZBStudio.Core.Services;
 /// </summary>
 public interface IEntityManager
 {
+    /// <summary>
+    /// The namespace's name and pricing tier, or null when it can't say (the emulator). Any SAS right is enough on
+    /// Azure, so this also tells a key with few rights from a wrong key.
+    /// </summary>
+    Task<NamespaceInfo?> GetNamespaceAsync(CancellationToken cancellationToken = default) => Task.FromResult<NamespaceInfo?>(null);
+
     /// <summary>Pages through the queues.</summary>
     IAsyncEnumerable<EntityDescriptor> ListQueuesAsync(CancellationToken cancellationToken = default);
 

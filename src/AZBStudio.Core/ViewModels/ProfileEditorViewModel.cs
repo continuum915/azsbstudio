@@ -225,6 +225,7 @@ public sealed partial class ProfileEditorViewModel : ViewModelBase
             AutoRefresh = AutoRefresh,
             AuthMode = UseEntraId ? AzureAuthMode.EntraId : AzureAuthMode.ConnectionString,
             FullyQualifiedNamespace = UseEntraId ? FullyQualifiedNamespace.Trim() : info.Host,
+            EntityPath = UseEntraId ? null : info.EntityPath,
             EntraCredential = UseAzureCli ? EntraCredentialKind.AzureCli : EntraCredentialKind.InteractiveBrowser,
             TenantId = NullIfBlank(TenantId),
             ReadOnly = ReadOnly,

@@ -8,18 +8,46 @@ using Azure.Messaging.ServiceBus.Administration;
 namespace AZBStudio.ServiceBus;
 
 /// <summary>Thin wrapper over <see cref="ServiceBusAdministrationClient"/>. Also used for emulator 2.0+.</summary>
-public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : IEntityManager
+public sealed class AzureEntityManager : IEntityManager
 {
+    private readonly ServiceBusAdministrationClient _admin;
+    private readonly RequestPacer? _pacer;
+
+    public AzureEntityManager(ServiceBusAdministrationClient admin)
+        : this(admin, null)
+    {
+    }
+
+    internal AzureEntityManager(ServiceBusAdministrationClient admin, RequestPacer? pacer)
+    {
+        _admin = admin;
+        _pacer = pacer;
+    }
+
     /// <summary>Subscription count listings in flight at once when counts are fetched in bulk.</summary>
     private const int BulkConcurrency = 16;
 
     /// <summary>Below this many entities, counts are fetched one by one rather than by listing every entity.</summary>
     private const int BulkThreshold = 8;
 
+    public async Task<NamespaceInfo?> GetNamespaceAsync(CancellationToken cancellationToken = default)
+    {
+        var properties = (await _admin.GetNamespacePropertiesAsync(cancellationToken).ConfigureAwait(false)).Value;
+        var tier = properties.MessagingSku.ToString() switch
+        {
+            "Basic" => NamespaceTier.Basic,
+            "Standard" => NamespaceTier.Standard,
+            "Premium" => NamespaceTier.Premium,
+            _ => NamespaceTier.Unknown,
+        };
+        _pacer?.IsUnlimited = tier == NamespaceTier.Premium;
+        return new NamespaceInfo(properties.Name, tier);
+    }
+
     public async IAsyncEnumerable<EntityDescriptor> ListQueuesAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var queue in admin.GetQueuesAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (var queue in _admin.GetQueuesAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return new EntityDescriptor(EntityPath.Queue(queue.Name), EntitySettingsMapper.ToSettings(queue).ToJson());
         }
@@ -28,7 +56,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
     public async IAsyncEnumerable<EntityDescriptor> ListTopicsAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var topic in admin.GetTopicsAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (var topic in _admin.GetTopicsAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return new EntityDescriptor(EntityPath.TopicPath(topic.Name), EntitySettingsMapper.ToSettings(topic).ToJson());
         }
@@ -39,7 +67,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         bool includeRules,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var sub in admin.GetSubscriptionsAsync(topic, cancellationToken).ConfigureAwait(false))
+        await foreach (var sub in _admin.GetSubscriptionsAsync(topic, cancellationToken).ConfigureAwait(false))
         {
             var rules = includeRules
                 ? await GetRulesAsync(topic, sub.SubscriptionName, cancellationToken).ConfigureAwait(false)
@@ -69,7 +97,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
     private async Task<IReadOnlyList<RuleSettings>> GetRuleSettingsAsync(string topic, string subscription, CancellationToken cancellationToken)
     {
         var rules = new List<RuleSettings>();
-        await foreach (var rule in admin.GetRulesAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
+        await foreach (var rule in _admin.GetRulesAsync(topic, subscription, cancellationToken).ConfigureAwait(false))
         {
             rules.Add(EntitySettingsMapper.ToSettings(rule));
         }
@@ -84,14 +112,14 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
             return path.Kind switch
             {
                 EntityKind.Queue => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
-                    (await admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
+                    (await _admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
                 EntityKind.Topic => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
-                    (await admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
+                    (await _admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value).ToJson()),
                 EntityKind.Subscription => new EntityDescriptor(path, EntitySettingsMapper.ToSettings(
-                    (await admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value,
+                    (await _admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value,
                     await GetRuleSettingsAsync(path.Topic!, path.Name, cancellationToken).ConfigureAwait(false)).ToJson()),
                 EntityKind.Rule => new EntityDescriptor(path, System.Text.Json.JsonSerializer.Serialize(EntitySettingsMapper.ToSettings(
-                    (await admin.GetRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false)).Value))),
+                    (await _admin.GetRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false)).Value))),
                 _ => throw new ArgumentOutOfRangeException(nameof(path)),
             };
         }
@@ -112,19 +140,19 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         {
             case EntityKind.Queue:
                 {
-                    var r = (await admin.GetQueueRuntimePropertiesAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var r = (await _admin.GetQueueRuntimePropertiesAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     return new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, r.ScheduledMessageCount, r.TransferDeadLetterMessageCount, now);
                 }
 
             case EntityKind.Topic:
                 {
-                    var r = (await admin.GetTopicRuntimePropertiesAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var r = (await _admin.GetTopicRuntimePropertiesAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     return new EntityRuntimeCounts(0, 0, r.ScheduledMessageCount, 0, now);
                 }
 
             case EntityKind.Subscription:
                 {
-                    var r = (await admin.GetSubscriptionRuntimePropertiesAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var r = (await _admin.GetSubscriptionRuntimePropertiesAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     return new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, 0, r.TransferDeadLetterMessageCount, now);
                 }
 
@@ -220,7 +248,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
 
     private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListQueueCountsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var r in admin.GetQueuesRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (var r in _admin.GetQueuesRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return (EntityPath.Queue(r.Name), new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, r.ScheduledMessageCount, r.TransferDeadLetterMessageCount, DateTimeOffset.UtcNow));
         }
@@ -228,7 +256,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
 
     private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListTopicCountsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var r in admin.GetTopicsRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (var r in _admin.GetTopicsRuntimePropertiesAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return (EntityPath.TopicPath(r.Name), new EntityRuntimeCounts(0, 0, r.ScheduledMessageCount, 0, DateTimeOffset.UtcNow));
         }
@@ -236,7 +264,7 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
 
     private async IAsyncEnumerable<(EntityPath, EntityRuntimeCounts)> ListSubscriptionCountsAsync(string topic, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var r in admin.GetSubscriptionsRuntimePropertiesAsync(topic, cancellationToken).ConfigureAwait(false))
+        await foreach (var r in _admin.GetSubscriptionsRuntimePropertiesAsync(topic, cancellationToken).ConfigureAwait(false))
         {
             yield return (EntityPath.SubscriptionPath(topic, r.SubscriptionName), new EntityRuntimeCounts(r.ActiveMessageCount, r.DeadLetterMessageCount, 0, r.TransferDeadLetterMessageCount, DateTimeOffset.UtcNow));
         }
@@ -249,25 +277,25 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         switch (entity.Settings)
         {
             case QueueSettings q when path.Kind == EntityKind.Queue:
-                await admin.CreateQueueAsync(EntitySettingsMapper.ToCreateOptions(path.Name, q), cancellationToken).ConfigureAwait(false);
+                await _admin.CreateQueueAsync(EntitySettingsMapper.ToCreateOptions(path.Name, q), cancellationToken).ConfigureAwait(false);
                 break;
             case TopicSettings t when path.Kind == EntityKind.Topic:
-                await admin.CreateTopicAsync(EntitySettingsMapper.ToCreateOptions(path.Name, t), cancellationToken).ConfigureAwait(false);
+                await _admin.CreateTopicAsync(EntitySettingsMapper.ToCreateOptions(path.Name, t), cancellationToken).ConfigureAwait(false);
                 break;
             case SubscriptionSettings s when path.Kind == EntityKind.Subscription:
                 var options = EntitySettingsMapper.ToCreateOptions(path.Topic!, path.Name, s);
                 if (s.Rules.Count == 0)
                 {
                     // No rules means the subscription receives nothing, as the user asked: drop $Default.
-                    await admin.CreateSubscriptionAsync(options, cancellationToken).ConfigureAwait(false);
-                    await admin.DeleteRuleAsync(path.Topic, path.Name, "$Default", cancellationToken).ConfigureAwait(false);
+                    await _admin.CreateSubscriptionAsync(options, cancellationToken).ConfigureAwait(false);
+                    await _admin.DeleteRuleAsync(path.Topic, path.Name, "$Default", cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    await admin.CreateSubscriptionAsync(options, EntitySettingsMapper.ToCreateOptions(s.Rules[0]), cancellationToken).ConfigureAwait(false);
+                    await _admin.CreateSubscriptionAsync(options, EntitySettingsMapper.ToCreateOptions(s.Rules[0]), cancellationToken).ConfigureAwait(false);
                     foreach (var rule in s.Rules.Skip(1))
                     {
-                        await admin.CreateRuleAsync(path.Topic, path.Name, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
+                        await _admin.CreateRuleAsync(path.Topic, path.Name, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
                     }
                 }
 
@@ -287,25 +315,25 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         {
             case QueueSettings q:
                 {
-                    var current = (await admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var current = (await _admin.GetQueueAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     EntitySettingsMapper.Apply(current, q);
-                    await admin.UpdateQueueAsync(current, cancellationToken).ConfigureAwait(false);
+                    await _admin.UpdateQueueAsync(current, cancellationToken).ConfigureAwait(false);
                     break;
                 }
 
             case TopicSettings t:
                 {
-                    var current = (await admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var current = (await _admin.GetTopicAsync(path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     EntitySettingsMapper.Apply(current, t);
-                    await admin.UpdateTopicAsync(current, cancellationToken).ConfigureAwait(false);
+                    await _admin.UpdateTopicAsync(current, cancellationToken).ConfigureAwait(false);
                     break;
                 }
 
             case SubscriptionSettings s:
                 {
-                    var current = (await admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value;
+                    var current = (await _admin.GetSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false)).Value;
                     EntitySettingsMapper.Apply(current, s);
-                    await admin.UpdateSubscriptionAsync(current, cancellationToken).ConfigureAwait(false);
+                    await _admin.UpdateSubscriptionAsync(current, cancellationToken).ConfigureAwait(false);
                     await SyncRulesAsync(path.Topic!, path.Name, s.Rules, cancellationToken).ConfigureAwait(false);
                     break;
                 }
@@ -327,21 +355,21 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         {
             if (!existing.TryGetValue(rule.Name, out var old))
             {
-                await admin.CreateRuleAsync(topic, subscription, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
+                await _admin.CreateRuleAsync(topic, subscription, EntitySettingsMapper.ToCreateOptions(rule), cancellationToken).ConfigureAwait(false);
             }
             else if (!Same(old, rule))
             {
-                var props = (await admin.GetRuleAsync(topic, subscription, rule.Name, cancellationToken).ConfigureAwait(false)).Value;
+                var props = (await _admin.GetRuleAsync(topic, subscription, rule.Name, cancellationToken).ConfigureAwait(false)).Value;
                 props.Filter = EntitySettingsMapper.ToSdkFilter(rule.Filter);
                 props.Action = string.IsNullOrWhiteSpace(rule.Action) ? null : new SqlRuleAction(rule.Action);
-                await admin.UpdateRuleAsync(topic, subscription, props, cancellationToken).ConfigureAwait(false);
+                await _admin.UpdateRuleAsync(topic, subscription, props, cancellationToken).ConfigureAwait(false);
             }
         }
 
         var keep = wanted.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var name in existing.Keys.Where(n => !keep.Contains(n)))
         {
-            await admin.DeleteRuleAsync(topic, subscription, name, cancellationToken).ConfigureAwait(false);
+            await _admin.DeleteRuleAsync(topic, subscription, name, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -355,16 +383,16 @@ public sealed class AzureEntityManager(ServiceBusAdministrationClient admin) : I
         switch (path.Kind)
         {
             case EntityKind.Queue:
-                await admin.DeleteQueueAsync(path.Name, cancellationToken).ConfigureAwait(false);
+                await _admin.DeleteQueueAsync(path.Name, cancellationToken).ConfigureAwait(false);
                 break;
             case EntityKind.Topic:
-                await admin.DeleteTopicAsync(path.Name, cancellationToken).ConfigureAwait(false);
+                await _admin.DeleteTopicAsync(path.Name, cancellationToken).ConfigureAwait(false);
                 break;
             case EntityKind.Subscription:
-                await admin.DeleteSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false);
+                await _admin.DeleteSubscriptionAsync(path.Topic, path.Name, cancellationToken).ConfigureAwait(false);
                 break;
             case EntityKind.Rule:
-                await admin.DeleteRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false);
+                await _admin.DeleteRuleAsync(path.Topic, path.Subscription, path.Name, cancellationToken).ConfigureAwait(false);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(path));

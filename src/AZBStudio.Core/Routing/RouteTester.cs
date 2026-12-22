@@ -30,8 +30,12 @@ public sealed record RouteTestResult(
     /// <summary>True when any filter couldn't be evaluated locally, so the result is a best guess.</summary>
     public bool HasUnknowns => Evaluations.Any(e => e.Outcome == FilterOutcome.Unknown);
 
+    /// <summary>The target was added by name, so it may have subscriptions this app can't see.</summary>
+    public bool IsPartial { get; init; }
+
     public string Summary => LandsCount switch
     {
+        0 when IsPartial && Landings.Count == 0 => "Not known: this key can't list the topic's subscriptions",
         0 when Landings.Count > 0 => "Lost on the way",
         0 => "Nothing matches, so this message would be dropped",
         1 => "Lands in 1 place",
@@ -47,7 +51,7 @@ internal static class RouteTester
         var landings = new List<RouteLanding>();
         var evaluations = new List<SubscriptionEvaluation>();
         Arrive(graph, target, message, [], 0, landings, evaluations, topLevel: true);
-        return new RouteTestResult(target, landings, evaluations);
+        return new RouteTestResult(target, landings, evaluations) { IsPartial = graph.Find(target)?.Settings?.AddedByName == true };
     }
 
     private static void Arrive(
@@ -118,6 +122,11 @@ internal static class RouteTester
     private static SubscriptionEvaluation Evaluate(EntityDescriptor sub, TestMessage message)
     {
         var rules = (sub.Settings as SubscriptionSettings)?.Rules ?? [];
+        if (sub.Settings?.AddedByName == true)
+        {
+            return new SubscriptionEvaluation(sub.Path, FilterOutcome.Unknown, null, "Its rules aren't known: this key can't read them", []);
+        }
+
         if (rules.Count == 0)
         {
             return new SubscriptionEvaluation(sub.Path, FilterOutcome.NoMatch, null, "Has no rules", []);

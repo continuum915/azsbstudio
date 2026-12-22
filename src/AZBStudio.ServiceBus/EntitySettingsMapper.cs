@@ -21,6 +21,7 @@ internal static class EntitySettingsMapper
         ForwardTo = EntitySettings.NormalizeForwardTarget(q.ForwardTo),
         ForwardDeadLetteredMessagesTo = EntitySettings.NormalizeForwardTarget(q.ForwardDeadLetteredMessagesTo),
         MaxSizeInMegabytes = q.MaxSizeInMegabytes,
+        MaxMessageSizeInKilobytes = Raised(q.MaxMessageSizeInKilobytes),
         RequiresDuplicateDetection = q.RequiresDuplicateDetection,
         DuplicateDetectionHistoryTimeWindow = q.DuplicateDetectionHistoryTimeWindow,
         EnablePartitioning = q.EnablePartitioning,
@@ -34,6 +35,7 @@ internal static class EntitySettingsMapper
         EnableBatchedOperations = t.EnableBatchedOperations,
         UserMetadata = t.UserMetadata,
         MaxSizeInMegabytes = t.MaxSizeInMegabytes,
+        MaxMessageSizeInKilobytes = Raised(t.MaxMessageSizeInKilobytes),
         RequiresDuplicateDetection = t.RequiresDuplicateDetection,
         DuplicateDetectionHistoryTimeWindow = t.DuplicateDetectionHistoryTimeWindow,
         EnablePartitioning = t.EnablePartitioning,
@@ -87,6 +89,12 @@ internal static class EntitySettingsMapper
         _ => FilterSettings.True,
     };
 
+    /// <summary>
+    /// Only a limit above Premium's 1 MB default is kept: other tiers refuse the setting, and recreating an entity
+    /// without it would silently lower a raised limit.
+    /// </summary>
+    private static long? Raised(long? kilobytes) => kilobytes > 1024 ? kilobytes : null;
+
     // ---- Back to the SDK, for create, update and recreate ----
 
     /// <summary>A duration is only sent when set and not the "never" sentinel the service reports.</summary>
@@ -103,6 +111,11 @@ internal static class EntitySettingsMapper
         if (s.MaxSizeInMegabytes is { } mb && mb > 0)
         {
             o.MaxSizeInMegabytes = mb;
+        }
+
+        if (Raised(s.MaxMessageSizeInKilobytes) is { } kb)
+        {
+            o.MaxMessageSizeInKilobytes = kb;
         }
 
         if (IsSet(s.DuplicateDetectionHistoryTimeWindow) && s.RequiresDuplicateDetection)
@@ -148,6 +161,11 @@ internal static class EntitySettingsMapper
         if (s.MaxSizeInMegabytes is { } mb && mb > 0)
         {
             o.MaxSizeInMegabytes = mb;
+        }
+
+        if (Raised(s.MaxMessageSizeInKilobytes) is { } kb)
+        {
+            o.MaxMessageSizeInKilobytes = kb;
         }
 
         if (IsSet(s.DefaultMessageTimeToLive))

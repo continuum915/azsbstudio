@@ -133,8 +133,9 @@ public sealed partial class EntityEditorViewModel : ViewModelBase
     private readonly EntitySettings? _original;
 
     /// <summary>Create a new entity of <paramref name="kind"/> (a subscription under <paramref name="topic"/>).</summary>
-    public EntityEditorViewModel(IEntityManager entities, RoutingGraph graph, EntityKind kind, string? topic = null)
+    public EntityEditorViewModel(IEntityManager entities, RoutingGraph graph, EntityKind kind, string? topic = null, NamespaceInfo? @namespace = null)
     {
+        IsBasicTier = @namespace?.IsBasic == true;
         ArgumentNullException.ThrowIfNull(graph);
         _entities = entities;
         _graph = graph;
@@ -151,8 +152,9 @@ public sealed partial class EntityEditorViewModel : ViewModelBase
     }
 
     /// <summary>Edit an existing entity's settings.</summary>
-    public EntityEditorViewModel(IEntityManager entities, RoutingGraph graph, EntityDescriptor existing)
+    public EntityEditorViewModel(IEntityManager entities, RoutingGraph graph, EntityDescriptor existing, NamespaceInfo? @namespace = null)
     {
+        IsBasicTier = @namespace?.IsBasic == true;
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(existing);
         _entities = entities;
@@ -172,7 +174,8 @@ public sealed partial class EntityEditorViewModel : ViewModelBase
             DeadLetterOnExpiration = r.DeadLetteringOnMessageExpiration;
         }
 
-        DefaultTimeToLive = FormatDuration(existing.Settings?.DefaultMessageTimeToLive);
+        // Basic reports its fixed time to live, which can't be sent back.
+        DefaultTimeToLive = IsBasicTier ? string.Empty : FormatDuration(existing.Settings?.DefaultMessageTimeToLive);
         RequiresDuplicateDetection = existing.Settings switch
         {
             QueueSettings q => q.RequiresDuplicateDetection,
@@ -193,6 +196,15 @@ public sealed partial class EntityEditorViewModel : ViewModelBase
     public string? Topic { get; }
 
     public bool IsNew { get; }
+
+    /// <summary>The Basic tier refuses sessions, duplicate detection, forwarding and a default time to live.</summary>
+    public bool IsBasicTier { get; }
+
+    public bool HasFullTier => !IsBasicTier;
+
+    public bool CanChooseSessions => IsNew && !IsBasicTier;
+
+    public bool CanChooseDuplicateDetection => IsNew && !IsBasicTier;
 
     public bool IsQueue => Kind == EntityKind.Queue;
 

@@ -53,6 +53,28 @@ internal sealed class DialogService : IDialogService
         }
     }
 
+    public async Task AddEntityAsync(AddEntityViewModel dialog)
+    {
+        if (Owner is { } owner)
+        {
+            await new AddEntityWindow(dialog).ShowDialog(owner);
+        }
+    }
+
+    public async Task OpenLogAsync()
+    {
+        if (Owner is not { } owner)
+        {
+            return;
+        }
+
+        var log = new FileInfo(AppPaths.LogFile);
+        if (!log.Exists || !await owner.Launcher.LaunchFileInfoAsync(log))
+        {
+            await ShowErrorAsync("Couldn't open the log", $"The log is at {log.FullName}. No app on this computer opened it.");
+        }
+    }
+
     public async Task<string?> PickFileAsync(string title, string filterName, string pattern)
     {
         if (Owner is not { } owner)

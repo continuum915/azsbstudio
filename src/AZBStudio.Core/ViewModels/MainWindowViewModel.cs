@@ -137,7 +137,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     /// <summary>Opens the live counts dashboard for every queue and subscription.</summary>
-    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    [RelayCommand(CanExecute = nameof(CanReadEverything))]
     private void OpenDashboard()
     {
         if (_connection is null)
@@ -311,8 +311,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         ? $"{Browser.EntityCount:N0} entities · {Browser.RemovedCount} removed"
         : $"{Browser.EntityCount:N0} entities";
 
-    public string SidebarFootText => IsFromCache
-        ? $"From cache · {Browser.EntityCount:N0} entities · {(IsSyncing ? "syncing…" : "not synced")}"
+    public string SidebarFootText => IsLimitedAccess
+        ? $"{Browser.EntityCount:N0} entities · can't list the rest"
+        : IsFromCache ? $"From cache · {Browser.EntityCount:N0} entities · {(IsSyncing ? "syncing…" : "not synced")}"
         : IsSyncing ? "Syncing…" : $"{Browser.EntityCount:N0} entities · {SyncText}";
 
     public string StatusSyncText => LastSyncedAt is { } at
@@ -533,6 +534,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
             _connection = connection;
             ConnectedProfile = _connection.Profile;
+            await ReadNamespaceAsync(connection, token).ConfigureAwait(true);
             MassTransit = NewCatalog();
             MassTransit.Topology = new MassTransitTopology(Routing);
             OnPropertyChanged(nameof(StatusRefreshText));
@@ -588,6 +590,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         Dashboard = null;
         ConnectedProfile = null;
+        Namespace = null;
+        IsLimitedAccess = false;
         LastSyncStats = null;
         LastSyncedAt = null;
         IsFromCache = false;
@@ -601,6 +605,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private Task RetryAsync(CancellationToken cancellationToken) => ConnectAsync(cancellationToken);
 
     private bool CanRefresh() => ConnectedProfile is not null;
+
+    /// <summary>For what needs the whole list: without the right to list, clearing would lose the names added by hand.</summary>
+    private bool CanReadEverything() => CanRefresh() && !IsLimitedAccess;
 
     /// <summary>Manual refresh (F5).</summary>
     [RelayCommand(CanExecute = nameof(CanRefresh))]
@@ -661,7 +668,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         SyncOutcome outcome;
         try
         {
-            outcome = await _sync.SyncAsync(profileId, _connection.Entities, progress, cancellationToken).ConfigureAwait(true);
+            outcome = await _sync.SyncAsync(profileId, _connection.Entities, progress, HasTopics, cancellationToken).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (Current() && TryLimitAccess(ex))
+        {
+            return;
         }
         finally
         {
@@ -674,13 +685,15 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         Browser.Load(outcome.Entities, firstLoad ? null : outcome.Diff);
+        IsLimitedAccess = false; // The listing worked, so a right that was missing has been granted.
         IsFromCache = false;
         LastSyncStats = outcome.Stats;
         LastSyncedAt = DateTimeOffset.Now;
         if (outcome.FailedTopics.Count > 0)
         {
             ErrorText = $"Could not list subscriptions for {string.Join(", ", outcome.FailedTopics.Take(3))}"
-                + (outcome.FailedTopics.Count > 3 ? $" and {outcome.FailedTopics.Count - 3} more." : ".");
+                + (outcome.FailedTopics.Count > 3 ? $" and {outcome.FailedTopics.Count - 3} more." : ".")
+                + (outcome.TopicError is { } why ? $" {ErrorMessages.Describe(why, ConnectedProfile)}" : string.Empty);
         }
 
         OnPropertyChanged(nameof(SidebarFootText));
@@ -709,6 +722,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         row.IsRefreshing = true;
         try
         {
+            if (IsLimitedAccess)
+            {
+                // Its settings can't be read, but its messages may be.
+                if (Detail?.Row == row)
+                {
+                    await Detail.ReloadAsync(cancellationToken).ConfigureAwait(true);
+                }
+
+                return;
+            }
+
             var outcome = await _sync.SyncOneAsync(profile.Id, _connection.Entities, path, Current, cancellationToken).ConfigureAwait(true);
             if (outcome is null || !Current())
             {
@@ -790,7 +814,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     }
 
     /// <summary>Clears this profile's entity cache and syncs from scratch.</summary>
-    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    [RelayCommand(CanExecute = nameof(CanReadEverything))]
     private async Task ClearCacheAsync(CancellationToken cancellationToken)
     {
         if (ConnectedProfile is null)
@@ -809,7 +833,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRelayCommand[] commands =
         [
             RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
-            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand, ForgetEntityCommand,
         ];
         foreach (var command in commands)
         {
@@ -878,7 +902,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 #pragma warning disable CA1031 // async void event handler: report rather than crash.
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.WriteLine($"Marking {path} removed failed: {ex}");
+            Diagnostics.AppLog.Failure($"Marking {path} removed failed", ex);
             StatusMessage = $"{path} no longer exists, but it couldn't be marked removed. {ErrorMessages.Describe(ex, profile)}";
         }
 #pragma warning restore CA1031
@@ -948,7 +972,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     // ---- Entity management (M4) ----
 
     /// <summary>Create, edit, delete and recreate need a connection and a writable profile.</summary>
-    public bool CanModifyEntities => _connection is not null && ConnectedProfile is { IsReadOnly: false };
+    public bool CanModifyEntities => CanModifyMessages && !IsLimitedAccess;
+
+    /// <summary>Purge and move work on messages, which don't take the right to change entities.</summary>
+    private bool CanModifyMessages => _connection is not null && ConnectedProfile is { IsReadOnly: false };
 
     /// <summary>The topic a new subscription goes under: the selected topic, or the selected subscription's topic.</summary>
     public string? SelectedTopicName => Detail?.Path.Kind switch
@@ -961,8 +988,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     /// <summary>Edit and delete act on the row they're given (the sidebar menu), or on the open entity.</summary>
     private bool CanEditRow(EntityRowViewModel? row) => CanModifyEntities && (row ?? Detail?.Row) is { IsRemoved: false, IsRule: false };
 
+    private bool CanCreate(string? kind) => CanModifyEntities && (HasTopics || kind is null or "queue");
+
     /// <summary>Opens the editor for a new queue, topic or subscription ("queue", "topic", "subscription").</summary>
-    [RelayCommand(CanExecute = nameof(CanModifyEntities))]
+    [RelayCommand(CanExecute = nameof(CanCreate))]
     private async Task NewEntityAsync(string? kind)
     {
         if (_connection is null)
@@ -982,7 +1011,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var editor = new EntityEditorViewModel(_connection.Entities, Routing, entityKind, SelectedTopicName);
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, entityKind, SelectedTopicName, Namespace);
         await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
         await AfterSaveAsync(editor).ConfigureAwait(true);
     }
@@ -996,7 +1025,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
-        var editor = new EntityEditorViewModel(_connection.Entities, Routing, row.Entity.Descriptor);
+        var editor = new EntityEditorViewModel(_connection.Entities, Routing, row.Entity.Descriptor, Namespace);
         await _dialogs.EditEntityAsync(editor).ConfigureAwait(true);
         await AfterSaveAsync(editor).ConfigureAwait(true);
     }
@@ -1084,7 +1113,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     private bool CanSendTo(EntityRowViewModel? row) => _connection is not null && IsLive(row ?? Detail?.Row);
 
-    private bool CanPurge(EntityRowViewModel? row) => CanModifyEntities && (row ?? Detail?.Row) is { HoldsMessages: true };
+    private bool CanPurge(EntityRowViewModel? row) => CanModifyMessages && (row ?? Detail?.Row) is { HoldsMessages: true };
 
     /// <summary>Opens an entity's Messages tab (peeking them, or peeking again when it's already open).</summary>
     [RelayCommand(CanExecute = nameof(CanOpenMessages))]

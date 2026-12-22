@@ -361,7 +361,9 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
     public string InboundEmptyText => Path.Kind == EntityKind.Subscription
         ? string.Empty
-        : "Nothing forwards here. Messages arrive only when an app sends to it directly.";
+        : IsAddedByName
+            ? "This key can't list the other entities, so what forwards here isn't known."
+            : "Nothing forwards here. Messages arrive only when an app sends to it directly.";
 
     // ---- Where messages go ----
 
@@ -369,10 +371,14 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
     public IReadOnlyList<RouteCard> Cards { get; }
 
+    private bool IsAddedByName => _graph.Find(Path)?.Settings?.AddedByName == true;
+
     public bool HasCards => Cards.Count > 0;
 
     public string CardsEmptyText => Path.Kind == EntityKind.Topic
-        ? "This topic has no subscriptions, so messages sent here are dropped."
+        ? IsAddedByName
+            ? "This key can't list the topic's subscriptions. Add the ones you use by name."
+            : "This topic has no subscriptions, so messages sent here are dropped."
         : string.Empty;
 
     // ---- Test a message ----
@@ -1679,12 +1685,16 @@ public sealed partial class RoutingViewModel : ViewModelBase
         string? empty = null;
         if (path.Kind == EntityKind.Subscription && rules.Count == 0)
         {
-            empty = "No rules, so this subscription never receives messages.";
+            empty = _graph.Find(path)?.Settings?.AddedByName == true
+                ? "This key can't read the subscription's rules or forwarding."
+                : "No rules, so this subscription never receives messages.";
         }
         else if (forward.IsEmpty && path.Kind != EntityKind.Topic)
         {
             empty = path.Kind == EntityKind.Queue && Path == path
-                ? "Messages stay in this queue until they're received."
+                ? IsAddedByName
+                    ? "This key can't read the queue's settings, so whether it forwards isn't known."
+                    : "Messages stay in this queue until they're received."
                 : null;
         }
 

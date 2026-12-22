@@ -27,6 +27,9 @@ public sealed record MapSection(EntityLink Head, IReadOnlyList<EntityLink> Sourc
     public bool HasSources => Sources.Count > 0;
 
     public bool HasLines => Lines.Count > 0;
+
+    /// <summary>Said when there are no lines.</summary>
+    public string EmptyText { get; init; } = "No subscriptions: messages sent here are dropped.";
 }
 
 /// <summary>
@@ -67,7 +70,10 @@ public sealed partial class RoutingMapViewModel : ViewModelBase
                 Chain(graph, r.Forward),
                 ChainProblem(r.Forward))).ToList();
             var topicNote = mt.TypeOfTopic(topic.Path.Name) is { } urn ? $"MassTransit · {urn.ShortName}" : string.Empty;
-            sections.Add(new MapSection(Link(topic.Path, note: topicNote), Sources(graph, topic.Path.Name), lines));
+            var section = new MapSection(Link(topic.Path, note: topicNote), Sources(graph, topic.Path.Name), lines);
+            sections.Add(topic.Settings?.AddedByName == true
+                ? section with { EmptyText = "Subscriptions not known: this key can't list them." }
+                : section);
         }
 
         Topics = sections;

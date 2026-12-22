@@ -22,6 +22,12 @@ public abstract record EntitySettings
 
     public string? UserMetadata { get; init; }
 
+    /// <summary>
+    /// True when the user added this entity by name because the key can't list or describe it. Its other settings are
+    /// then unknown, apart from sessions, which the user says. Null (and not stored) for everything the namespace listed.
+    /// </summary>
+    public bool? AddedByName { get; init; }
+
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -83,6 +89,9 @@ public sealed record QueueSettings : ReceivableSettings
 {
     public long? MaxSizeInMegabytes { get; init; }
 
+    /// <summary>A Premium entity's raised message size limit; null for the tier's default.</summary>
+    public long? MaxMessageSizeInKilobytes { get; init; }
+
     public bool RequiresDuplicateDetection { get; init; }
 
     public TimeSpan? DuplicateDetectionHistoryTimeWindow { get; init; }
@@ -93,6 +102,9 @@ public sealed record QueueSettings : ReceivableSettings
 public sealed record TopicSettings : EntitySettings
 {
     public long? MaxSizeInMegabytes { get; init; }
+
+    /// <summary>A Premium entity's raised message size limit; null for the tier's default.</summary>
+    public long? MaxMessageSizeInKilobytes { get; init; }
 
     public bool RequiresDuplicateDetection { get; init; }
 
