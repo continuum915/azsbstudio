@@ -72,10 +72,11 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
             Action<string, string>? template = useAsTemplate is null ? null : (type, payload) => useAsTemplate(templateTarget, type, payload);
             Action<ServiceBusMessageView>? editAndSend = routing is null ? null : ShowInSend;
             Func<EntityPath, bool>? duplicateDetection = routing is null ? null : p => HasDuplicateDetection(routing.Graph, p);
+            Func<MoveContext>? Targets(SubQueue subQueue) => routing is null ? null : () => MoveContext.From(routing.Graph, routing.Topology, row.Path, subQueue);
             Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template,
-                editAndSend, duplicateDetection, () => Row.Counts);
+                editAndSend, duplicateDetection, () => Row.Counts, moveContext: Targets(SubQueue.None));
             DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template,
-                editAndSend, duplicateDetection, () => Row.Counts);
+                editAndSend, duplicateDetection, () => Row.Counts, moveContext: Targets(SubQueue.DeadLetter));
         }
 
         _entities = entities;
