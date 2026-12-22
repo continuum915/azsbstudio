@@ -1,0 +1,96 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:views="using:AZBStudio.App.Views"
+             x:Class="AZBStudio.App.Views.LiveTailView"
+             x:DataType="vm:LiveTailViewModel">
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,10">
+      <!-- Before starting -->
+      <Border Classes="card" Padding="14,12" IsVisible="{Binding IsIdle}">
+        <StackPanel Spacing="8">
+          <WrapPanel ItemSpacing="14" LineSpacing="8">
+            <Button Classes="btn primary" Content="Watch live" Command="{Binding StartCommand}" />
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CanChoosePoll}">
+              <TextBlock Classes="muted" Text="Check" VerticalAlignment="Center" />
+              <ComboBox ItemsSource="{x:Static vm:CapturesViewModel.PollChoices}" SelectedItem="{Binding Poll}" MinWidth="160"
+                        ToolTip.Tip="Checking more often misses fewer messages. On Azure each check counts as an operation." />
+            </StackPanel>
+            <CheckBox Content="{Binding FeedsText}" IsChecked="{Binding CopyFeeds}" IsVisible="{Binding HasFeeds}" VerticalAlignment="Center" />
+          </WrapPanel>
+          <TextBlock Classes="small bad" TextWrapping="Wrap" Text="{Binding Problem}"
+                     IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding Note}"
+                     IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNull}}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="Nothing is saved. To keep a record, use Capture instead." />
+        </StackPanel>
+      </Border>
+
+      <!-- Running -->
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" IsVisible="{Binding IsRunning}">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+          <Button Classes="btn" Content="Stop" Command="{Binding StopCommand}" ToolTip.Tip="Stop watching. The messages stay listed until you clear them or close the connection." />
+          <Border Classes="tag err" IsVisible="{Binding IsLive}" VerticalAlignment="Center"><TextBlock Text="● LIVE" /></Border>
+          <TextBlock Classes="small" Text="{Binding StateText}" VerticalAlignment="Center" />
+        </StackPanel>
+        <ItemsControl Grid.Column="1" ItemsSource="{Binding Sources}" VerticalAlignment="Center">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="4" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:LiveTailSourceViewModel">
+              <Border Classes="tag" Classes.err="{Binding IsProblem}" ToolTip.Tip="{Binding Tip}"><TextBlock Text="{Binding Text}" /></Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Grid>
+
+      <TextBlock Classes="small bad" TextWrapping="Wrap" Text="{Binding ProblemText}"
+                 IsVisible="{Binding ProblemText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="small" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Text="{Binding UnseenText}"
+                 IsVisible="{Binding UnseenText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" IsVisible="{Binding HasRows}">
+        <TextBox Text="{Binding FilterText}" FontFamily="{DynamicResource MonoFont}" ToolTip.Tip="{x:Static vm:MessagesViewModel.FilterHelp}"
+                 PlaceholderText="Filter: text, subject:Order, region=EU, type:OrderSubmitted" />
+        <Button Grid.Column="1" Classes="btn" Classes.primary="{Binding IsPaused}" Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}"
+                ToolTip.Tip="Hold the list still to read it. New messages are kept and show when you resume." />
+        <Button Grid.Column="2" Classes="btn" Content="Clear" Command="{Binding ClearCommand}" ToolTip.Tip="Empty this list. Nothing in the namespace changes." />
+        <Button Grid.Column="3" Classes="btn" Content="Export…" Command="{Binding ExportCommand}" ToolTip.Tip="Save the messages shown as a JSON file" />
+      </Grid>
+      <TextBlock Classes="muted small" Text="{Binding CountText}" IsVisible="{Binding CountText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+
+    <Border DockPanel.Dock="Top" Classes="card" Padding="14,12" IsVisible="{Binding EmptyText, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding EmptyText}" />
+    </Border>
+
+    <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasRows}">
+      <Border Classes="card" Padding="0">
+        <ListBox Classes="msgs" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Background="Transparent">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:LiveTailRowViewModel">
+              <Grid ColumnDefinitions="90,*,Auto" ColumnSpacing="10" Margin="0,4,14,4">
+                <TextBlock Classes="muted small mono" Text="{Binding TimeText}" Margin="0,2,0,0" />
+                <StackPanel Grid.Column="1" Spacing="1">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <Border Classes="tag err" IsVisible="{Binding IsError}" ToolTip.Tip="Landed in the _error queue: its consumer failed"><TextBlock Text="failed" /></Border>
+                    <Border Classes="tag warn" IsVisible="{Binding IsSkipped}" ToolTip.Tip="Landed in the _skipped queue: no consumer for its type"><TextBlock Text="skipped" /></Border>
+                    <Border Classes="tag no" IsVisible="{Binding Row.IsScheduled}"><TextBlock Text="{Binding Row.ScheduledTag}" /></Border>
+                  </StackPanel>
+                  <TextBlock Classes="small bad" Text="{Binding Fault}" TextTrimming="CharacterEllipsis"
+                             IsVisible="{Binding Fault, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <TextBlock Classes="muted small" Text="{Binding Row.BodyPreview}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Classes="muted small" Text="{Binding SourceText}" MaxWidth="260" TextTrimming="PrefixCharacterEllipsis" ToolTip.Tip="{Binding SourceText}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+      <views:MessageInspectorView Grid.Column="2" DataContext="{Binding Inspector}" />
+    </Grid>
+  </DockPanel>
+</UserControl>

@@ -28,6 +28,18 @@ public sealed record CaptureInfo
     /// <summary>A SQL filter for the temporary subscription; null records everything. Topics only.</summary>
     public string? Filter { get; init; }
 
+    /// <summary>
+    /// The temporary subscription's rules, copied from another subscription so it gets the same messages. Null uses
+    /// <see cref="Filter"/>. An empty list means that subscription gets nothing.
+    /// </summary>
+    public IReadOnlyList<RuleSettings>? Rules { get; init; }
+
+    /// <summary>
+    /// A live tail: messages are only shown, never saved. Just the temporary subscription's name goes to disk while it
+    /// exists, so a crash doesn't leave it behind.
+    /// </summary>
+    public bool IsTail { get; init; }
+
     public DateTimeOffset StartedAt { get; init; }
 
     public bool IsTopic => Path.Kind == EntityKind.Topic;

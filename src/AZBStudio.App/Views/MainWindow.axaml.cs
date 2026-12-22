@@ -123,8 +123,8 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
 
-        // Running captures have a temporary subscription to remove first; then the window closes for real.
-        if (!e.Cancel && !_capturesClosed && DataContext is MainWindowViewModel { Captures.IsRecording: true } vm)
+        // Running captures and live tails have a temporary subscription to remove first; then the window closes for real.
+        if (!e.Cancel && !_capturesClosed && DataContext is MainWindowViewModel { IsWatching: true } vm)
         {
             e.Cancel = true;
             _ = CloseAfterCapturesAsync(vm);

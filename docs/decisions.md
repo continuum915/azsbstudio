@@ -315,6 +315,26 @@ so later changes can tell what they would be undoing.
   deleted. Properties keep their types.
 - **Limits:** 20,000 messages or 256 MB per capture; then it stops and says so.
 
+## Live tail
+
+- **Built on capture sessions**, with nothing saved. Live answers "what's arriving now" on the entity's own tab; Capture
+  keeps a record. A tail writes one small file, naming its temporary subscription, so a leftover is removed on the next
+  connect after a crash. The file goes when the tail stops.
+- **A queue is also watched at the topics that feed it.** A running consumer empties a queue between two peeks, which is
+  exactly when a tail is wanted, so peeking alone would show almost nothing. Each subscription that forwards to the
+  queue gets a temporary copy with the same rules and actions, read fresh when the tail starts. The copy never
+  forwards, which would deliver everything twice. Up to 25 are copied, and it can be turned off.
+- **One message, one row.** A message seen at a topic and again in the queue is matched by message ID, once per sighting,
+  so a redelivery still gets its own row. "About N more went through" subtracts the ones the topics showed.
+- **`_error` and `_skipped` are part of an endpoint's tail**, peeked once a second (nothing leaves them unasked).
+- **A subscription is watched through a copy with its rules**, because most forward and so can't be peeked. On a read-only
+  profile nothing is added: queues and non-forwarding subscriptions are peeked, and topics can't be watched.
+- **Opening the tab doesn't start it**, since starting can add subscriptions.
+- **The newest 2,000 messages (or 64 MB) are kept.** A tail runs until it's stopped or the connection closes. "Watching
+  live" in the status bar lists the running ones.
+- **Request limits:** peeks and receives go over the messaging connection, not the paced management requests, and back
+  off when Azure throttles them. Adding and removing the subscriptions is paced.
+
 ## Send templates: defaults and placeholders
 
 - **One default template per entity, applied automatically.** Marking a saved template "default" makes the send panel

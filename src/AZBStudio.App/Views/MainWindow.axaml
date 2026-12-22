@@ -316,6 +316,10 @@
       <Button DockPanel.Dock="Right" Classes="btn ghost sm" Content="Open log" Command="{Binding OpenLogCommand}"
               ToolTip.Tip="What the app and Azure said, for working out failures. It holds no keys or message bodies." />
       <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+        <StackPanel.Styles>
+          <!-- "Watching live" is taller than the text beside it. -->
+          <Style Selector="StackPanel > TextBlock"><Setter Property="VerticalAlignment" Value="Center" /></Style>
+        </StackPanel.Styles>
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse Width="8" Height="8" VerticalAlignment="Center" IsVisible="{Binding IsConnected}"
                    Fill="{Binding ActiveProfileDot, Converter={x:Static conv:BrushConverters.FromHex}}" />
@@ -325,6 +329,30 @@
         <TextBlock Text="{Binding StatusEntityText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" ToolTip.Tip="{Binding StatusSyncDetail}" />
         <TextBlock Text="{Binding StatusRefreshText}" Classes="muted small" />
+        <Button Classes="btn ghost sm" IsVisible="{Binding LiveTails.IsAnyRunning, FallbackValue=False}" VerticalAlignment="Center"
+                ToolTip.Tip="Live tails that are running">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Watching live" />
+            <Border Classes="problem-badge" VerticalAlignment="Center">
+              <TextBlock Text="{Binding LiveTails.Running.Count, StringFormat='● {0}', FallbackValue=''}" />
+            </Border>
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedLeft">
+              <ItemsControl ItemsSource="{Binding LiveTails.Running}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:LiveTailViewModel">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,2" MinWidth="280" MaxWidth="460">
+                      <Button Classes="btn ghost sm" Content="{Binding Path}" HorizontalAlignment="Left" ToolTip.Tip="Open it"
+                              Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenLiveTailCommand}" CommandParameter="{Binding}" />
+                      <Button Grid.Column="1" Classes="btn sm" Content="Stop" Command="{Binding StopCommand}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
         <TextBlock Text="{Binding StatusMessage}" Classes="small" Foreground="{DynamicResource Warn}" />
       </StackPanel>
       </DockPanel>
@@ -419,6 +447,8 @@
                 <MenuItem Header="Open dead-letter" Command="{Binding OpenDeadLetterCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
                 <MenuItem Header="Send…" Command="{Binding SendToCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Watch live" Command="{Binding WatchLiveCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Capture new messages…" Command="{Binding CaptureEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
