@@ -43,6 +43,15 @@ public sealed record ServiceBusMessageView(
 
     public MessageState State { get; init; }
 
+    public string? ReplyTo { get; init; }
+
+    public string? ReplyToSessionId { get; init; }
+
+    public string? To { get; init; }
+
+    /// <summary>The message's own time to live, or null when it uses the entity's default.</summary>
+    public TimeSpan? TimeToLive { get; init; }
+
     /// <summary>
     /// Still waiting for its scheduled time. The emulator leaves a message marked scheduled after it has been
     /// enqueued, so the time decides.
@@ -59,6 +68,10 @@ public sealed record OutgoingMessage(ReadOnlyMemory<byte> Body)
     public string? Subject { get; init; }
     public string? ContentType { get; init; }
     public DateTimeOffset? ScheduledEnqueueTime { get; init; }
+    public string? ReplyTo { get; init; }
+    public string? ReplyToSessionId { get; init; }
+    public string? To { get; init; }
+    public TimeSpan? TimeToLive { get; init; }
     public IReadOnlyDictionary<string, object?> ApplicationProperties { get; init; } = new Dictionary<string, object?>();
 }
 

@@ -191,35 +191,82 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
     }
 
     /// <summary>
-    /// Finds the given dead-lettered messages, sends a clean copy of each (with <paramref name="edit"/> applied) to the
-    /// entity they came from, then completes the dead-lettered original. A subscription's copy goes to its topic, so
-    /// every matching subscription receives it. Copies are sent before originals are completed, so a failure
-    /// part-way can leave a duplicate but never loses a message.
+    /// Finds the given messages with a locking scan, sends a copy of each to <paramref name="target"/> and completes
+    /// the original once its copy is accepted. See <see cref="TransferRunner{T}"/> for how failures are handled.
     /// </summary>
-    public async Task<int> ResubmitAsync(
-        EntityPath path,
+    public async Task<TransferResult> MoveAsync(
+        EntityPath source,
+        Core.Messaging.SubQueue subQueue,
         IReadOnlyList<long> sequenceNumbers,
-        MessageEdit? edit = null,
+        EntityPath target,
+        TransferOptions options,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sequenceNumbers);
-        var target = path.Kind == EntityKind.Subscription ? path.Topic! : path.Name;
-        var sender = client.CreateSender(target);
+        ArgumentNullException.ThrowIfNull(options);
+        var sender = client.CreateSender(SendTarget(target));
         await using (sender.ConfigureAwait(false))
         {
-            return await ProcessSelectedAsync(path, Core.Messaging.SubQueue.DeadLetter, sequenceNumbers, async (receiver, hits) =>
+            ServiceBusReceiver? current = null;
+            var runner = new TransferRunner<ServiceBusReceivedMessage>(
+                (batch, token) => SendAllAsync(sender, [.. batch.Select(m => CloneForTransfer(m, options))], token),
+                m => current!.CompleteMessageAsync(m, CancellationToken.None),
+                m => current!.AbandonMessageAsync(m, cancellationToken: CancellationToken.None),
+                m => m.SequenceNumber,
+                Classify);
+            var notFound = await ProcessSelectedAsync(source, subQueue, sequenceNumbers, async (receiver, hits) =>
             {
-                await SendAllAsync(sender, [.. hits.Select(m => CloneForResubmit(m, edit))], cancellationToken).ConfigureAwait(false);
-                foreach (var m in hits)
-                {
-                    await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
-                }
-            }, progress, cancellationToken).ConfigureAwait(false);
+                current = receiver;
+                await runner.RunAsync(hits, null, cancellationToken).ConfigureAwait(false);
+                progress?.Report(runner.Done);
+                return !runner.Stopped && !runner.Cancelled;
+            }, cancellationToken).ConfigureAwait(false);
+            runner.Cancelled |= cancellationToken.IsCancellationRequested;
+
+            // After a stop, what wasn't reached was never tried, so it isn't "not found".
+            return runner.Result(runner.Stopped || runner.Cancelled ? [] : notFound);
         }
     }
 
-    public Task<int> DeleteAsync(
+    public async Task<TransferResult> CopyAsync(
+        EntityPath target,
+        IReadOnlyList<ServiceBusMessageView> messages,
+        TransferOptions options,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        ArgumentNullException.ThrowIfNull(options);
+        var sender = client.CreateSender(SendTarget(target));
+        await using (sender.ConfigureAwait(false))
+        {
+            var runner = new TransferRunner<ServiceBusMessageView>(
+                (batch, token) => SendAllAsync(sender, [.. batch.Select(m => ToSdkMessage(MessageEdit.ToOutgoing(m, options)))], token),
+                complete: null,
+                abandon: null,
+                m => m.SequenceNumber,
+                Classify);
+            await runner.RunAsync(messages, progress, cancellationToken).ConfigureAwait(false);
+            return runner.Result();
+        }
+    }
+
+    /// <summary>
+    /// Sorts a send failure: one the target as a whole gives (missing, disabled, no rights, full, busy) stops a
+    /// move; one about a message (too big, invalid for this target) skips that message. Unknown errors stop, which
+    /// is the safe side: nothing more is sent and nothing is lost.
+    /// </summary>
+    internal static TransferErrorKind Classify(Exception ex) => ex switch
+    {
+        ServiceBusException { Reason: ServiceBusFailureReason.MessageSizeExceeded } => TransferErrorKind.Message,
+        ServiceBusException => TransferErrorKind.Target,
+        UnauthorizedAccessException => TransferErrorKind.Target,
+        ArgumentException or InvalidOperationException => TransferErrorKind.Message,
+        _ => TransferErrorKind.Target,
+    };
+
+    public async Task<int> DeleteAsync(
         EntityPath path,
         Core.Messaging.SubQueue subQueue,
         IReadOnlyList<long> sequenceNumbers,
@@ -227,13 +274,20 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sequenceNumbers);
-        return ProcessSelectedAsync(path, subQueue, sequenceNumbers, async (receiver, hits) =>
+        var done = 0;
+        await ProcessSelectedAsync(path, subQueue, sequenceNumbers, async (receiver, hits) =>
         {
             foreach (var m in hits)
             {
                 await receiver.CompleteMessageAsync(m, cancellationToken).ConfigureAwait(false);
             }
-        }, progress, cancellationToken);
+
+            done += hits.Count;
+            progress?.Report(done);
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return done;
     }
 
     /// <summary>
@@ -243,18 +297,17 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
     /// Only use on dead-letter queues: abandoning raises the delivery count, which on an active queue could
     /// dead-letter a message nobody asked to touch.
     /// </summary>
-    private async Task<int> ProcessSelectedAsync(
+    private async Task<IReadOnlyCollection<long>> ProcessSelectedAsync(
         EntityPath path,
         Core.Messaging.SubQueue subQueue,
         IReadOnlyList<long> sequenceNumbers,
-        Func<ServiceBusReceiver, IReadOnlyList<ServiceBusReceivedMessage>, Task> act,
-        IProgress<int>? progress,
+        Func<ServiceBusReceiver, IReadOnlyList<ServiceBusReceivedMessage>, Task<bool>> act,
         CancellationToken cancellationToken)
     {
         var wanted = sequenceNumbers.ToHashSet();
         if (wanted.Count == 0)
         {
-            return 0;
+            return [];
         }
 
         var receiver = CreateReceiver(path, subQueue, SdkReceiveMode.PeekLock);
@@ -262,13 +315,22 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         {
             var held = new List<ServiceBusReceivedMessage>();
             var seen = new HashSet<long>();
-            var done = 0;
+            var extraWaits = 0;
             try
             {
                 var emptyRounds = 0;
-                while (wanted.Count > 0 && emptyRounds < 3)
+                while (wanted.Count > 0 && emptyRounds < 3 && !cancellationToken.IsCancellationRequested)
                 {
-                    var batch = await receiver.ReceiveMessagesAsync(250, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                    IReadOnlyList<ServiceBusReceivedMessage> batch;
+                    try
+                    {
+                        batch = await receiver.ReceiveMessagesAsync(250, TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+
                     var hits = new List<ServiceBusReceivedMessage>();
                     var fresh = false;
                     foreach (var m in batch)
@@ -288,11 +350,19 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
                     // through: the rest are gone. Three quiet rounds of 5 s, because the emulator (and a busy
                     // namespace) can pause between batches.
                     emptyRounds = fresh ? 0 : emptyRounds + 1;
-                    if (hits.Count > 0)
+
+                    // Before calling the rest gone, peek for them: messages another receiver just released (an earlier
+                    // scan's abandons) can take a while to be handed out again, and peek sees them meanwhile. Wait for
+                    // them a little longer rather than report them missing.
+                    if (emptyRounds == 3 && wanted.Count > 0 && extraWaits < MaxExtraWaits
+                        && await AnyStillThereAsync(receiver, wanted, cancellationToken).ConfigureAwait(false))
                     {
-                        await act(receiver, hits).ConfigureAwait(false);
-                        done += hits.Count;
-                        progress?.Report(done);
+                        extraWaits++;
+                        emptyRounds = 2;
+                    }
+                    if (hits.Count > 0 && !await act(receiver, hits).ConfigureAwait(false))
+                    {
+                        break;
                     }
                 }
             }
@@ -301,7 +371,41 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
                 await AbandonAllAsync(receiver, held).ConfigureAwait(false);
             }
 
-            return done;
+            return wanted;
+        }
+    }
+
+    /// <summary>Extra 5-second rounds a scan waits for messages that peek still shows (about a minute).</summary>
+    private const int MaxExtraWaits = 12;
+
+    /// <summary>True when a peek still finds any of <paramref name="wanted"/>, locked or not.</summary>
+    private static async Task<bool> AnyStillThereAsync(ServiceBusReceiver receiver, HashSet<long> wanted, CancellationToken cancellationToken)
+    {
+        try
+        {
+            long from = wanted.Min();
+            var last = wanted.Max();
+            while (from <= last)
+            {
+                var page = await receiver.PeekMessagesAsync(250, from, cancellationToken).ConfigureAwait(false);
+                if (page.Count == 0)
+                {
+                    return false;
+                }
+
+                if (page.Any(m => wanted.Contains(m.SequenceNumber)))
+                {
+                    return true;
+                }
+
+                from = page.Max(m => m.SequenceNumber) + 1;
+            }
+
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
@@ -323,25 +427,40 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         }
     }
 
-    /// <summary>Sends in as few batches as fit; a message too big for a batch goes alone.</summary>
+    /// <summary>
+    /// Sends in as few batches as fit; a message too big for a batch goes alone. When a later batch fails after
+    /// earlier ones went, throws <see cref="PartialSendException"/> saying how many were sent.
+    /// </summary>
     private static async Task SendAllAsync(ServiceBusSender sender, IReadOnlyList<ServiceBusMessage> messages, CancellationToken cancellationToken)
     {
         var pending = new Queue<ServiceBusMessage>(messages);
+        var sent = 0;
         while (pending.Count > 0)
         {
-            using var batch = await sender.CreateMessageBatchAsync(cancellationToken).ConfigureAwait(false);
-            while (pending.Count > 0 && batch.TryAddMessage(pending.Peek()))
+            try
             {
-                pending.Dequeue();
-            }
+                using var batch = await sender.CreateMessageBatchAsync(cancellationToken).ConfigureAwait(false);
+                var taken = new List<ServiceBusMessage>();
+                while (pending.Count > 0 && batch.TryAddMessage(pending.Peek()))
+                {
+                    taken.Add(pending.Dequeue());
+                }
 
-            if (batch.Count == 0)
-            {
-                await sender.SendMessageAsync(pending.Dequeue(), cancellationToken).ConfigureAwait(false);
+                if (batch.Count == 0)
+                {
+                    await sender.SendMessageAsync(pending.Peek(), cancellationToken).ConfigureAwait(false);
+                    pending.Dequeue();
+                    sent++;
+                }
+                else
+                {
+                    await sender.SendMessagesAsync(batch, cancellationToken).ConfigureAwait(false);
+                    sent += taken.Count;
+                }
             }
-            else
+            catch (Exception ex) when (sent > 0 && ex is not OperationCanceledException)
             {
-                await sender.SendMessagesAsync(batch, cancellationToken).ConfigureAwait(false);
+                throw new PartialSendException(sent, ex);
             }
         }
     }
@@ -393,12 +512,28 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         await client.DisposeAsync().ConfigureAwait(false);
     }
 
-    internal static ServiceBusMessage CloneForResubmit(ServiceBusReceivedMessage received, MessageEdit? edit = null)
+    /// <summary>
+    /// A copy of a received message to send elsewhere. The SDK's clone keeps what the producer set and drops what the
+    /// broker set (sequence number, enqueued time, lock, delivery count). On top of that this drops the dead-letter
+    /// reason, the schedule (a dead letter's is in the past), the partition key (the source's means nothing on the
+    /// target, and one that differs from the session ID is refused), and MassTransit's fault headers when asked.
+    /// </summary>
+    internal static ServiceBusMessage CloneForTransfer(ServiceBusReceivedMessage received, TransferOptions? options = null)
     {
+        options ??= TransferOptions.Default;
         var copy = new ServiceBusMessage(received);
-        copy.ApplicationProperties.Remove("DeadLetterReason");
-        copy.ApplicationProperties.Remove("DeadLetterErrorDescription");
-        ApplyEdit(copy, edit);
+        foreach (var name in options.PropertiesToDrop(copy.ApplicationProperties.Keys))
+        {
+            copy.ApplicationProperties.Remove(name);
+        }
+
+        copy.ScheduledEnqueueTime = default;
+        if (copy.SessionId is null)
+        {
+            copy.PartitionKey = null; // With a session ID the SDK keeps the key equal to it.
+        }
+
+        ApplyEdit(copy, options.Edit);
         return copy;
     }
 
@@ -484,7 +619,15 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             SessionId = message.SessionId,
             Subject = message.Subject,
             ContentType = message.ContentType,
+            ReplyTo = message.ReplyTo,
+            ReplyToSessionId = message.ReplyToSessionId,
+            To = message.To,
         };
+
+        if (message.TimeToLive is { } ttl)
+        {
+            sdk.TimeToLive = ttl;
+        }
 
         if (message.MessageId is not null)
         {
@@ -520,5 +663,11 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             ServiceBusMessageState.Deferred => MessageState.Deferred,
             _ => MessageState.Active,
         },
+        ReplyTo = m.ReplyTo,
+        ReplyToSessionId = m.ReplyToSessionId,
+        To = m.To,
+
+        // The SDK reports TimeSpan.MaxValue when the message sets none and the entity's default applies.
+        TimeToLive = m.TimeToLive == TimeSpan.MaxValue || m.TimeToLive <= TimeSpan.Zero ? null : m.TimeToLive,
     };
 }

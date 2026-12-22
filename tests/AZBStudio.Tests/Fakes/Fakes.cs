@@ -81,6 +81,15 @@ internal sealed class FakeDialogService : IDialogService
     }
 
     /// <summary>Edits the message editor as a user would; leave null to cancel.</summary>
+    /// <summary>Plays the move dialog: pick a target, set options, and confirm (or not).</summary>
+    public Action<MoveMessagesViewModel>? OnMoveMessages { get; set; }
+
+    public Task MoveMessagesAsync(MoveMessagesViewModel dialog)
+    {
+        OnMoveMessages?.Invoke(dialog);
+        return Task.CompletedTask;
+    }
+
     public Action<MessageEditorViewModel>? OnEditMessage { get; set; }
 
     public Task EditMessageAsync(MessageEditorViewModel editor)
@@ -363,34 +372,65 @@ internal sealed class FakeMessageService : IMessageService
     public static ServiceBusMessageView ScheduledMessage(long seq, DateTimeOffset at, string? subject = null, string body = "{}") =>
         Message(seq, subject, body) with { ScheduledEnqueueTime = at, State = MessageState.Scheduled };
 
-    /// <summary>Every resubmit call: the sequence numbers asked for and the edit applied.</summary>
-    public List<(EntityPath Path, IReadOnlyList<long> Sequences, MessageEdit? Edit)> Resubmits { get; } = [];
+    /// <summary>Every move: from where, which sequence numbers, to where, and with what options.</summary>
+    public List<(EntityPath Source, SubQueue SubQueue, IReadOnlyList<long> Sequences, EntityPath Target, TransferOptions Options)> Moves { get; } = [];
 
-    public Task<int> ResubmitAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, MessageEdit? edit = null, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    /// <summary>Every copy: to where, which messages, and with what options.</summary>
+    public List<(EntityPath Target, IReadOnlyList<ServiceBusMessageView> Messages, TransferOptions Options)> Copies { get; } = [];
+
+    /// <summary>When set, moves and copies refuse every message with this reason, as a target error does.</summary>
+    public string? TransferError { get; set; }
+
+    public Task<TransferResult> MoveAsync(EntityPath source, SubQueue subQueue, IReadOnlyList<long> sequenceNumbers, EntityPath target, TransferOptions options, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
-        Resubmits.Add((path, sequenceNumbers, edit));
-        var dlq = Queue(path, SubQueue.DeadLetter);
-        var moved = dlq.Where(m => sequenceNumbers.Contains(m.SequenceNumber)).ToList();
-        dlq.RemoveAll(moved.Contains);
-        var target = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
+        Moves.Add((source, subQueue, sequenceNumbers, target, options));
+        if (TransferError is { } error)
+        {
+            return Task.FromResult(new TransferResult(0, [.. sequenceNumbers.Select(s => new TransferFailure(s, TransferProblem.SendFailed, error))], error));
+        }
+
+        var from = Queue(source, subQueue);
+        var moved = from.Where(m => sequenceNumbers.Contains(m.SequenceNumber)).ToList();
+        from.RemoveAll(moved.Contains);
+
+        // A subscription's copies go to its topic; the fake delivers them straight back to the subscription.
+        var landing = source.Kind == EntityKind.Subscription && target == EntityPath.TopicPath(source.Topic!) ? source : target;
         foreach (var m in moved)
         {
-            var copy = MessageEdit.ToOutgoing(m, edit);
+            var copy = MessageEdit.ToOutgoing(m, options);
             Sent.Add((target, copy));
-            Queue(path).Add(m with
+            if (landing.Kind != EntityKind.Topic)
             {
-                Body = copy.Body,
-                Subject = copy.Subject,
-                MessageId = copy.MessageId,
-                CorrelationId = copy.CorrelationId,
-                ContentType = copy.ContentType,
-                DeadLetterReason = null,
-                ApplicationProperties = copy.ApplicationProperties,
-            });
+                Queue(landing).Add(m with
+                {
+                    Body = copy.Body,
+                    Subject = copy.Subject,
+                    MessageId = copy.MessageId,
+                    CorrelationId = copy.CorrelationId,
+                    ContentType = copy.ContentType,
+                    DeadLetterReason = null,
+                    ApplicationProperties = copy.ApplicationProperties,
+                });
+            }
         }
 
         progress?.Report(moved.Count);
-        return Task.FromResult(moved.Count);
+        var missing = sequenceNumbers.Except(moved.Select(m => m.SequenceNumber))
+            .Select(s => new TransferFailure(s, TransferProblem.NotFound, "No longer there"));
+        return Task.FromResult(new TransferResult(moved.Count, [.. missing]));
+    }
+
+    public Task<TransferResult> CopyAsync(EntityPath target, IReadOnlyList<ServiceBusMessageView> messages, TransferOptions options, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    {
+        Copies.Add((target, messages, options));
+        if (TransferError is { } error)
+        {
+            return Task.FromResult(new TransferResult(0, [.. messages.Select(m => new TransferFailure(m.SequenceNumber, TransferProblem.SendFailed, error))], error));
+        }
+
+        Sent.AddRange(messages.Select(m => (target, MessageEdit.ToOutgoing(m, options))));
+        progress?.Report(messages.Count);
+        return Task.FromResult(new TransferResult(messages.Count, []));
     }
 
     public Task<int> DeleteAsync(EntityPath path, SubQueue subQueue, IReadOnlyList<long> sequenceNumbers, IProgress<int>? progress = null, CancellationToken cancellationToken = default)

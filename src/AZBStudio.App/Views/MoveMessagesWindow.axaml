@@ -1,0 +1,72 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AZBStudio.Core.ViewModels"
+        x:Class="AZBStudio.App.Views.MoveMessagesWindow"
+        Icon="/Assets/azbstudio.ico"
+        x:DataType="vm:MoveMessagesViewModel"
+        Title="{Binding Title}"
+        Width="620" Height="700" MinHeight="460"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="20,12">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="small" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding Summary}" Margin="0,0,12,0" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="CancelButton" Classes="btn" Content="Cancel" IsCancel="True" />
+          <Button x:Name="ConfirmButton" Classes="btn primary" Content="{Binding ConfirmLabel}" IsDefault="True" IsEnabled="{Binding CanConfirm}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20,16,20,12">
+      <StackPanel Spacing="10">
+        <TextBlock Classes="h1" Text="{Binding Title}" />
+        <StackPanel Orientation="Horizontal" Spacing="16">
+          <RadioButton GroupName="mode" Content="Move" IsChecked="{Binding IsMove}" ToolTip.Tip="Send a copy, then remove the original once the copy is accepted" />
+          <RadioButton GroupName="mode" Content="Copy" IsChecked="{Binding IsCopy}" ToolTip.Tip="Send a copy and leave the original where it is" />
+        </StackPanel>
+        <TextBlock Classes="section" Text="Send to" Margin="0,4,0,0" />
+      </StackPanel>
+
+      <TextBox Grid.Row="1" Text="{Binding Search}" PlaceholderText="Search queues and topics" Margin="0,6,0,6" />
+
+      <ListBox Grid.Row="2" ItemsSource="{Binding Matches}" SelectedItem="{Binding Target}" Background="Transparent"
+               BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:MoveTarget">
+            <StackPanel Spacing="1" Margin="0,2">
+              <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+              <TextBlock Classes="muted small" Text="{Binding Facts}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <StackPanel Grid.Row="3" Spacing="8" Margin="0,12,0,0">
+        <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding Target.Role, FallbackValue=''}"
+                   IsVisible="{Binding Target.Role, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+        <CheckBox IsChecked="{Binding NewMessageIds}" Content="Give each copy a new message ID" />
+        <CheckBox IsChecked="{Binding DropFaultHeaders}" IsVisible="{Binding ShowsFaultHeaderOption}"
+                  Content="Drop MassTransit fault headers, so retries start afresh" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="btn sm" Content="Edit properties…" Command="{Binding EditPropertiesCommand}" />
+          <TextBlock Classes="muted small" VerticalAlignment="Center" Text="{Binding EditSummary}" />
+        </StackPanel>
+        <ItemsControl ItemsSource="{Binding Problems}" IsVisible="{Binding HasProblems}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Classes="small" Foreground="{DynamicResource Err}" TextWrapping="Wrap" Text="{Binding}" Margin="0,1" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding Notes}" IsVisible="{Binding HasNotes}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding}" Margin="0,1" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </Grid>
+  </DockPanel>
+</Window>

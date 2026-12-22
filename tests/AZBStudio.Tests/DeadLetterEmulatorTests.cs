@@ -117,14 +117,15 @@ public sealed class DeadLetterEmulatorTests : IAsyncLifetime
         // The last two are beyond the first 250 the scan receives, so the earlier ones must stay locked meanwhile.
         var lastTwo = dead.OrderBy(m => m.SequenceNumber).TakeLast(2).Select(m => m.SequenceNumber).ToList();
         var progress = new List<int>();
-        var moved = await Messages.ResubmitAsync(_queue, lastTwo, new MessageEdit
+        var moved = await Messages.MoveAsync(_queue, SubQueue.DeadLetter, lastTwo, _queue, TransferOptions.WithEdit(new MessageEdit
         {
             Subject = "Fixed",
             SetProperties = new Dictionary<string, object?> { ["fixed"] = true },
             RemoveProperties = ["n"],
             NewMessageId = true,
-        }, new SyncProgress(progress.Add), Ct);
-        Assert.Equal(2, moved);
+        }), new SyncProgress(progress.Add), Ct);
+        Assert.Equal(2, moved.Done);
+        Assert.True(moved.Succeeded);
         Assert.Equal(2, progress[^1]);
 
         var active = await PeekAllAsync(SubQueue.None);

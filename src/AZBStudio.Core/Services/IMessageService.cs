@@ -42,14 +42,31 @@ public interface IMessageService : IAsyncDisposable
     Task<int> CancelScheduledAsync(EntityPath path, IReadOnlyList<long> sequenceNumbers, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Clones dead-lettered messages back to their source entity (a subscription's go to its topic), applying
-    /// <paramref name="edit"/> to each copy, then completes the originals. Returns how many were moved;
-    /// <paramref name="progress"/> reports the running count.
+    /// Moves messages from <paramref name="source"/> (or its <paramref name="subQueue"/>) to <paramref name="target"/>,
+    /// a queue or topic (a subscription's path means its topic). Copy first: each batch of copies is sent, and only
+    /// once the broker accepts them are the originals completed, so a failure part-way can leave a message in both
+    /// places but never loses one. The messages are found with a locking scan that stops once all are found; on an
+    /// active queue the messages it passes over get one more delivery. <paramref name="progress"/> reports the
+    /// running count moved. A stop part-way doesn't throw: the result says so.
     /// </summary>
-    Task<int> ResubmitAsync(
-        EntityPath path,
+    Task<TransferResult> MoveAsync(
+        EntityPath source,
+        SubQueue subQueue,
         IReadOnlyList<long> sequenceNumbers,
-        MessageEdit? edit = null,
+        EntityPath target,
+        TransferOptions options,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends copies of already-read messages to <paramref name="target"/> (a subscription's path means its topic),
+    /// leaving the originals where they are. Sent in batches; a message the target refuses is reported and the rest
+    /// still go, unless the target itself refuses, which stops the run.
+    /// </summary>
+    Task<TransferResult> CopyAsync(
+        EntityPath target,
+        IReadOnlyList<ServiceBusMessageView> messages,
+        TransferOptions options,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
 
