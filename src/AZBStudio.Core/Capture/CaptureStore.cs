@@ -348,9 +348,9 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
     }
 
     /// <summary>Version 1 had no number, and its messages lack reply-to, To and time to live.</summary>
-    private sealed record SavedInfo(Guid Id, bool Topic, string Name, string? Filter, DateTimeOffset StartedAt, int Version = 1)
+    private sealed record SavedInfo(Guid Id, bool Topic, string Name, string? Filter, DateTimeOffset StartedAt, int Version = 1, bool? Tail = null)
     {
-        public static SavedInfo From(CaptureInfo info) => new(info.Id, info.IsTopic, info.Path.Name, info.Filter, info.StartedAt, Version: 2);
+        public static SavedInfo From(CaptureInfo info) => new(info.Id, info.IsTopic, info.Path.Name, info.Filter, info.StartedAt, Version: 2, Tail: info.IsTail ? true : null);
 
         public CaptureInfo ToInfo(Guid profileId) => new()
         {
@@ -359,6 +359,7 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
             Path = Topic ? EntityPath.TopicPath(Name) : EntityPath.Queue(Name),
             Filter = Filter,
             StartedAt = StartedAt,
+            IsTail = Tail == true,
         };
     }
 

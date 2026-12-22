@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.MessageInspectorView"
+             x:DataType="vm:MessageInspectorViewModel">
+  <Border Classes="card" Padding="0" IsVisible="{Binding HasMessage}">
+    <ScrollViewer>
+      <StackPanel Spacing="8" Margin="14,12">
+        <Button Classes="btn sm" Content="Edit and send" Command="{Binding EditAndSendCommand}"
+                ToolTip.Tip="Open Routing &amp; send with this message loaded, to send it again as it is or changed" />
+        <StackPanel Spacing="8" IsVisible="{Binding IsMassTransit}">
+          <TextBlock Classes="section" Text="MassTransit" />
+          <ItemsControl ItemsSource="{Binding MassTransit}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PropertyRow">
+                <Grid ColumnDefinitions="140,*" Margin="0,2">
+                  <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                  <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <TextBlock Classes="section" Text="Properties" />
+        <ItemsControl ItemsSource="{Binding Properties}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PropertyRow">
+              <Grid ColumnDefinitions="140,*" Margin="0,2">
+                <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="section" Text="{Binding BodyTitle}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="btn ghost sm" Content="{Binding EnvelopeToggleText}" Command="{Binding ToggleEnvelopeCommand}"
+                  IsVisible="{Binding IsMassTransit}" />
+        </Grid>
+        <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8">
+          <SelectableTextBlock Classes="mono" Text="{Binding Body}" TextWrapping="Wrap" />
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Border>
+</UserControl>

@@ -37,6 +37,10 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   through a temporary subscription (with an optional SQL filter) that's removed afterwards. A queue is best effort, by
   peeking, with a count of the messages it missed. Captures are kept on this computer until deleted, and can be
   searched, exported to JSON, or loaded into Routing & send.
+- Live tail: "Watch live" on any queue, topic or subscription shows messages as they arrive, without taking them from
+  their consumers or saving them. A queue that topics forward to is also watched at those topics, so messages show even
+  when a consumer takes them at once, and a MassTransit endpoint shows what lands in its `_error` (with the exception)
+  and `_skipped` queues. Filter, pause and export the list; it keeps running while you send from another entity.
 - Import: send the messages in an exported or captured file to any queue or topic, for example to replay a production
   dead-letter queue on the emulator. "Import…" on an entity (or its right-click menu) picks the file, and the same dialog
   as Move or copy picks the target, message IDs and property changes. Files keep everything the producer set, property
@@ -151,7 +155,8 @@ entities, and restart the container. `MassTransitEmulatorTests` send MassTransit
 message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one.
 `DeadLetterEmulatorTests` dead-letter 300 messages on a queue of their own and check edited and bulk resubmit,
 selected delete, search, export, resend and the live counts dashboard. `SessionEmulatorTests` create a session-enabled
-queue and subscription and check listing, locking, settling, state and purge. `ImportEmulatorTests` export from one queue
+queue and subscription and check listing, locking, settling, state and purge. `LiveTailEmulatorTests` watch an endpoint queue while a
+consumer empties it. `ImportEmulatorTests` export from one queue
 and import into another. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 ## Releasing

@@ -16,6 +16,7 @@ public enum EntityTab
     Routing,
     Messages,
     DeadLetter,
+    Live,
     Scheduled,
     Rules,
     Settings,
@@ -29,8 +30,8 @@ public sealed record Crumb(string Label, EntityPath? Path);
 
 /// <summary>
 /// The main pane for one entity: breadcrumb, title, live stats, and tabs. Every entity opens on
-/// "Routing &amp; send"; topics add Scheduled and Settings, subscriptions add Messages, Dead-letter and Rules,
-/// queues add Messages, Dead-letter and Scheduled.
+/// "Routing &amp; send"; topics add Live, Scheduled and Settings, subscriptions add Messages, Dead-letter, Live
+/// and Rules, queues add Messages, Dead-letter, Live and Scheduled.
 /// </summary>
 public sealed partial class EntityDetailViewModel : ViewModelBase
 {
@@ -46,11 +47,13 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         IDialogService? dialogs = null,
         MessageTypeCatalog? massTransit = null,
         Action<EntityPath, string, string>? useAsTemplate = null,
-        IScheduledLog? scheduledLog = null)
+        IScheduledLog? scheduledLog = null,
+        LiveTailViewModel? live = null)
     {
         ArgumentNullException.ThrowIfNull(row);
         Row = row;
         Routing = routing;
+        Live = live;
         if (routing is not null)
         {
             routing.Sent += (_, _) => _ = RefreshStatsCommand.ExecuteAsync(null);
@@ -103,6 +106,11 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public MessagesViewModel? DeadLetters { get; }
 
     public bool HasMessages => Messages is not null;
+
+    /// <summary>The Live tab. It belongs to the connection and outlives this pane.</summary>
+    public LiveTailViewModel? Live { get; }
+
+    public bool HasLive => Live is not null;
 
     /// <summary>The Scheduled tab (queues and topics that still exist).</summary>
     public ScheduledMessagesViewModel? Scheduled { get; }
@@ -243,7 +251,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     public IReadOnlyList<TabItem> Tabs { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsScheduledTab), nameof(IsRulesTab), nameof(IsSettingsTab), nameof(IsListTab), nameof(IsScrollingTab))]
+    [NotifyPropertyChangedFor(nameof(IsRoutingTab), nameof(IsMessagesTab), nameof(IsDeadLetterTab), nameof(IsMessagesOrDeadLetterTab), nameof(IsLiveTab), nameof(IsScheduledTab), nameof(IsRulesTab), nameof(IsSettingsTab), nameof(IsListTab), nameof(IsScrollingTab))]
     public partial TabItem SelectedTab { get; set; }
 
     public bool IsRoutingTab => SelectedTab.Tab == EntityTab.Routing;
@@ -256,8 +264,10 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
 
     public bool IsScheduledTab => SelectedTab.Tab == EntityTab.Scheduled;
 
-    /// <summary>Messages, Dead-letter and Scheduled fill the window and scroll their own lists.</summary>
-    public bool IsListTab => IsMessagesOrDeadLetterTab || IsScheduledTab;
+    public bool IsLiveTab => SelectedTab.Tab == EntityTab.Live;
+
+    /// <summary>Messages, Dead-letter, Live and Scheduled fill the window and scroll their own lists.</summary>
+    public bool IsListTab => IsMessagesOrDeadLetterTab || IsLiveTab || IsScheduledTab;
 
     /// <summary>The other tabs scroll as one page.</summary>
     public bool IsScrollingTab => !IsListTab;
@@ -379,6 +389,8 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
             tabs.Add(new(EntityTab.Messages, "Messages"));
             tabs.Add(new(EntityTab.DeadLetter, "Dead-letter"));
         }
+
+        tabs.Add(new(EntityTab.Live, "Live"));
 
         // A topic holds the messages scheduled on it; its subscriptions only see them once they're enqueued.
         if (kind is EntityKind.Queue or EntityKind.Topic)
