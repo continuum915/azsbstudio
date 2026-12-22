@@ -78,6 +78,13 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
     [ObservableProperty]
     public partial bool IsChecked { get; set; }
 
+    /// <summary>Why the last move or copy left this message behind (or in two places); null when it went fine.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTransferNote))]
+    public partial string? TransferNote { get; set; }
+
+    public bool HasTransferNote => !string.IsNullOrEmpty(TransferNote);
+
     private static string CompactJson(string json)
     {
         try
@@ -121,6 +128,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private readonly Action<ServiceBusMessageView>? _editAndSend;
     private readonly Func<EntityPath, bool>? _duplicateDetection;
     private readonly Func<EntityRuntimeCounts?>? _counts;
+    private readonly Func<MoveContext>? _moveContext;
     private readonly TimeProvider _time;
     private readonly List<MessageRowViewModel> _all = [];
     private MessageFilter _filter = MessageFilter.Empty;
@@ -143,9 +151,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
         Func<EntityPath, bool>? duplicateDetection = null,
         Func<EntityRuntimeCounts?>? counts = null,
         TimeProvider? time = null,
-        bool requiresSession = false)
+        bool requiresSession = false,
+        Func<MoveContext>? moveContext = null)
     {
         _catalog = massTransit;
+        _moveContext = moveContext;
         _useAsTemplate = useAsTemplate;
         _editAndSend = editAndSend;
         _duplicateDetection = duplicateDetection;
@@ -222,7 +232,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(SelectedBody), nameof(SelectedProperties), nameof(IsSelectedMassTransit), nameof(SelectedMassTransit), nameof(BodyTitle), nameof(EnvelopeToggleText),
         nameof(CompleteDeferredLabel), nameof(DeadLetterDeferredLabel), nameof(ReturnDeferredLabel))]
-    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand), nameof(EditAndSendCommand), nameof(EditAndResubmitCommand), nameof(ResendCommand),
+    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand), nameof(EditAndSendCommand), nameof(EditAndResubmitCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand),
         nameof(CompleteDeferredCommand), nameof(DeadLetterDeferredCommand), nameof(ReturnDeferredCommand))]
     public partial MessageRowViewModel? SelectedMessage { get; set; }
 
@@ -305,7 +315,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand),
-        nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(SearchAllCommand),
+        nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand), nameof(SearchAllCommand),
         nameof(ExportCommand), nameof(FindDeferredCommand), nameof(CompleteDeferredCommand), nameof(DeadLetterDeferredCommand), nameof(ReturnDeferredCommand))]
     public partial bool IsBusy { get; set; }
 
@@ -457,6 +467,11 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public string ResendLabel => CheckedCount > 0 ? $"Resend {CheckedCount}…" : "Resend…";
 
+    public string MoveLabel => CheckedCount > 0 ? $"Move or copy {CheckedCount}…" : "Move or copy…";
+
+    /// <summary>Move and copy need the namespace's entities to choose from.</summary>
+    public bool CanMoveAnywhere => _moveContext is not null;
+
     public string ExportLabel => CheckedCount > 0 ? $"Export {CheckedCount}…" : IsFiltered ? $"Export {Messages.Count}…" : "Export…";
 
     public string EditResubmitLabel => CheckedCount > 1 ? $"Edit and resubmit {CheckedCount}…" : "Edit and resubmit…";
@@ -474,6 +489,8 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private bool CanDeleteChecked() => CanChange() && IsDeadLetter && CheckedCount > 0;
 
     private bool CanResend() => CanChange() && (CheckedCount > 0 || SelectedMessage is not null);
+
+    private bool CanMoveOrCopy() => CanResend() && _moveContext is not null;
 
     private bool CanExport() => !IsBusy && (Messages.Count > 0 || CheckedCount > 0);
 
@@ -844,6 +861,84 @@ public sealed partial class MessagesViewModel : ViewModelBase
             StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
         }).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Moves or copies the checked messages (or the selected one) to any queue or topic, chosen in a dialog that is
+    /// also the confirmation. Moves are copy first. Messages that didn't make it stay checked with a note saying why.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanMoveOrCopy))]
+    private async Task MoveOrCopyAsync(CancellationToken cancellationToken)
+    {
+        var rows = Chosen();
+        if (rows.Count == 0 || _moveContext is null || _dialogs is null)
+        {
+            return;
+        }
+
+        var dialog = new MoveMessagesViewModel(Path, SubQueue, [.. rows.Select(r => r.Message)], [.. _all.Select(r => r.Message)],
+            _moveContext(), ProfileName, _dialogs, _time);
+        await _dialogs.MoveMessagesAsync(dialog).ConfigureAwait(true);
+        if (!dialog.Saved || dialog.Target is not { } target)
+        {
+            return;
+        }
+
+        var messages = dialog.ToSend;
+        if (dialog.IsMove && messages.Count > 100 && _profile is AzureProfile && !await ConfirmAsync(
+                $"Move {messages.Count:N0} messages?",
+                $"Moves {messages.Count:N0} messages from {Where} to {target.Name} on {ProfileName}.",
+                "Move",
+                Path.Name).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        var verb = dialog.IsMove ? "Moved" : "Copied";
+        await RunAsync(async token =>
+        {
+            var finished = false;
+            var progress = new Progress<int>(n =>
+            {
+                if (!finished)
+                {
+                    Status = $"{(dialog.IsMove ? "Moving" : "Copying")}… {n:N0} of {messages.Count:N0}";
+                }
+            });
+            var options = dialog.BuildOptions();
+            var result = dialog.IsMove
+                ? await _messages!.MoveAsync(Path, SubQueue, [.. messages.Select(m => m.SequenceNumber)], target.Path, options, progress, token).ConfigureAwait(true)
+                : await _messages!.CopyAsync(target.Path, messages, options, progress, token).ConfigureAwait(true);
+            finished = true;
+            Status = DescribeTransfer($"{verb} to {target.Name}:", result, messages.Count, $"no longer in {(IsDeadLetter ? "the dead-letter queue" : Path.Name)}");
+            StatusIsError = !result.Succeeded;
+            await NotifyChangedAsync().ConfigureAwait(true);
+            if (dialog.IsMove)
+            {
+                Replace(await _messages.PeekAsync(Path, SubQueue, null, BatchSize, token).ConfigureAwait(true));
+            }
+
+            MarkLeftBehind(result);
+        }, cancellationToken, keepStatus: true).ConfigureAwait(true);
+    }
+
+    /// <summary>Checks the rows a move or copy left behind (or in two places) and notes why on each.</summary>
+    private void MarkLeftBehind(TransferResult result)
+    {
+        var notes = result.Failures.ToDictionary(f => f.SequenceNumber, f => f.Problem switch
+        {
+            TransferProblem.CopiedNotRemoved => $"Copied but not removed: {f.Reason}",
+            TransferProblem.NotFound => "Not found when moving",
+            _ => $"Not sent: {f.Reason}",
+        });
+        foreach (var row in _all)
+        {
+            row.TransferNote = notes.GetValueOrDefault(row.SequenceNumber);
+            if (row.HasTransferNote && Messages.Contains(row))
+            {
+                row.IsChecked = true;
+            }
+        }
     }
 
     /// <summary>Saves the checked messages, or every message the filter shows, as a JSON file.</summary>
@@ -1302,6 +1397,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnPropertyChanged(nameof(ResubmitLabel));
         OnPropertyChanged(nameof(DeleteLabel));
         OnPropertyChanged(nameof(ResendLabel));
+        OnPropertyChanged(nameof(MoveLabel));
         OnPropertyChanged(nameof(ExportLabel));
         OnPropertyChanged(nameof(EditResubmitLabel));
         OnDeferredChanged();
@@ -1309,6 +1405,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         DeleteCheckedCommand.NotifyCanExecuteChanged();
         EditAndResubmitCommand.NotifyCanExecuteChanged();
         ResendCommand.NotifyCanExecuteChanged();
+        MoveOrCopyCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
     }
 

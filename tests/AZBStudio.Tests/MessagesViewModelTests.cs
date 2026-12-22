@@ -235,5 +235,7 @@ public sealed class MessagesViewModelTests : IAsyncDisposable
         public Task<string?> PromptAsync(string title, string message, string confirmLabel, string initialText) => Task.FromResult<string?>(null);
 
         public Task EditMessageAsync(MessageEditorViewModel editor) => Task.CompletedTask;
+
+        public Task MoveMessagesAsync(MoveMessagesViewModel dialog) => Task.CompletedTask;
     }
 }

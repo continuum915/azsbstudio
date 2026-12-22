@@ -104,4 +104,12 @@ internal sealed class DialogService : IDialogService
             await new MessageEditorWindow(editor).ShowDialog(owner);
         }
     }
+
+    public async Task MoveMessagesAsync(MoveMessagesViewModel dialog)
+    {
+        if (Owner is { } owner)
+        {
+            await new MoveMessagesWindow(dialog).ShowDialog(owner);
+        }
+    }
 }
