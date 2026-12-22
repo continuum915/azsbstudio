@@ -32,6 +32,8 @@
                 ToolTip.Tip="Send a copy of the checked messages (or the selected one) again, leaving the originals where they are" />
         <Button Classes="btn" Content="{Binding MoveLabel}" Command="{Binding MoveOrCopyCommand}" IsVisible="{Binding CanMoveAnywhere}"
                 ToolTip.Tip="Move or copy the checked messages (or the selected one) to any queue or topic. Moves send the copy before removing the original." />
+        <Button Classes="btn" Content="Move all…" Command="{Binding MoveAllCommand}" IsVisible="{Binding ShowsMoveAll}"
+                ToolTip.Tip="Move every message here, not only the ones loaded, to a queue or topic you pick" />
         <Button Classes="btn" Content="{Binding ExportLabel}" Command="{Binding ExportCommand}"
                 ToolTip.Tip="Save the checked messages, or every message the filter shows, as a JSON file" />
         <Button Classes="btn danger" Content="{Binding DeleteLabel}" Command="{Binding DeleteCheckedCommand}" IsVisible="{Binding IsDeadLetter}"

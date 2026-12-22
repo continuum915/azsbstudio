@@ -174,6 +174,38 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Opens the Messages or Dead-letter tab and starts "Move all" there, so its reading, dialog, progress and result
+    /// show in the list they're about.
+    /// </summary>
+    public async Task MoveAllAsync(EntityTab tab)
+    {
+        if (ListFor(tab) is not { } list || Tabs.FirstOrDefault(t => t.Tab == tab) is not { } item)
+        {
+            return;
+        }
+
+        _noAutoPeek = true;
+        try
+        {
+            SelectedTab = item;
+        }
+        finally
+        {
+            _noAutoPeek = false;
+        }
+
+        if (list.MoveAllCommand.CanExecute(null))
+        {
+            await list.MoveAllCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+
+        if (!list.IsLoaded && list.PeekCommand.CanExecute(null))
+        {
+            await list.PeekCommand.ExecuteAsync(null).ConfigureAwait(true);
+        }
+    }
+
     private MessagesViewModel? ListFor(EntityTab tab) => tab switch
     {
         EntityTab.Messages => Messages,

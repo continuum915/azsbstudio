@@ -92,7 +92,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
     [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand),
-        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand))]
+        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -261,7 +261,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
         nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand), nameof(OpenCaptureCommand),
-        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand))]
+        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -809,7 +809,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRelayCommand[] commands =
         [
             RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
-            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand,
         ];
         foreach (var command in commands)
         {
@@ -1105,6 +1105,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         if (OpenRow(row) is { } detail)
         {
             await detail.PurgeAsync().ConfigureAwait(true);
+        }
+    }
+
+    private bool CanMoveDeadLetters(EntityRowViewModel? row) => CanPurge(row);
+
+    private bool CanMoveAllMessages(EntityRowViewModel? row) => CanPurge(row) && (row ?? Detail?.Row) is { IsSideQueue: true };
+
+    /// <summary>Moves every dead letter of an entity somewhere, from its Dead-letter tab.</summary>
+    [RelayCommand(CanExecute = nameof(CanMoveDeadLetters))]
+    private async Task MoveDeadLettersAsync(EntityRowViewModel? row)
+    {
+        if (OpenRow(row) is { } detail)
+        {
+            await detail.MoveAllAsync(EntityTab.DeadLetter).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Moves everything in a MassTransit error or skipped queue somewhere, usually back to its endpoint.</summary>
+    [RelayCommand(CanExecute = nameof(CanMoveAllMessages))]
+    private async Task MoveAllMessagesAsync(EntityRowViewModel? row)
+    {
+        if (OpenRow(row) is { } detail)
+        {
+            await detail.MoveAllAsync(EntityTab.Messages).ConfigureAwait(true);
         }
     }
 
