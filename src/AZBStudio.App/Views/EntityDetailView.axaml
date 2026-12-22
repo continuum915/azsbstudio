@@ -79,7 +79,7 @@
     </Border>
 
     <Panel>
-    <!-- Messages, Dead-letter and Scheduled fill the window; their lists scroll on their own and load more at the end. -->
+    <!-- Messages, Dead-letter, Live and Scheduled fill the window; their lists scroll on their own and load more at the end. -->
     <Panel Margin="20,16,20,16" IsVisible="{Binding IsListTab}">
       <!-- Messages / Dead-letter -->
       <Panel IsVisible="{Binding IsMessagesTab}">
@@ -97,6 +97,14 @@
         </Border.IsVisible>
         <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so it has no messages." />
       </Border>
+
+      <!-- Live -->
+      <Panel IsVisible="{Binding IsLiveTab}">
+        <Panel IsVisible="{Binding HasLive}"><views:LiveTailView DataContext="{Binding Live}" /></Panel>
+        <Border Classes="card" Padding="14,12" VerticalAlignment="Top" IsVisible="{Binding !HasLive}">
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="This entity was deleted, so there's nothing to watch." />
+        </Border>
+      </Panel>
 
       <!-- Scheduled -->
       <Panel IsVisible="{Binding IsScheduledTab}">

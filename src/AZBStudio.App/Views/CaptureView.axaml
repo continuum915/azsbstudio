@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:views="using:AZBStudio.App.Views"
              x:Class="AZBStudio.App.Views.CaptureView"
              x:DataType="vm:CapturesViewModel">
   <DockPanel Margin="20,16,20,16">
@@ -17,7 +18,7 @@
                      ToolTip.Tip="A SQL filter, as in a subscription rule. Useful on a busy topic. Empty captures everything." />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsQueueTarget}">
               <TextBlock Classes="muted" Text="Check" VerticalAlignment="Center" />
-              <ComboBox ItemsSource="{Binding PollChoices}" SelectedItem="{Binding Poll}" MinWidth="160"
+              <ComboBox ItemsSource="{x:Static vm:CapturesViewModel.PollChoices}" SelectedItem="{Binding Poll}" MinWidth="160"
                         ToolTip.Tip="Checking more often misses fewer messages. On Azure each check counts as an operation." />
             </StackPanel>
             <Button Grid.Column="2" Classes="btn primary" Content="Start capture" Command="{Binding StartCommand}" />
@@ -106,46 +107,7 @@
             </ListBox>
           </Border>
 
-          <Border Grid.Column="2" Classes="card" Padding="0" IsVisible="{Binding HasSelectedMessage}">
-            <ScrollViewer>
-              <StackPanel Spacing="8" Margin="14,12">
-                <Button Classes="btn sm" Content="Edit and send" Command="{Binding EditAndSendCommand}"
-                        ToolTip.Tip="Open Routing &amp; send with this message loaded, to send it again as it is or changed" />
-                <StackPanel Spacing="8" IsVisible="{Binding IsSelectedMassTransit}">
-                  <TextBlock Classes="section" Text="MassTransit" />
-                  <ItemsControl ItemsSource="{Binding SelectedMassTransit}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:PropertyRow">
-                        <Grid ColumnDefinitions="140,*" Margin="0,2">
-                          <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                          <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
-                        </Grid>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
-                <TextBlock Classes="section" Text="Properties" />
-                <ItemsControl ItemsSource="{Binding SelectedProperties}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:PropertyRow">
-                      <Grid ColumnDefinitions="140,*" Margin="0,2">
-                        <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                        <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="section" Text="{Binding BodyTitle}" VerticalAlignment="Center" />
-                  <Button Grid.Column="1" Classes="btn ghost sm" Content="{Binding EnvelopeToggleText}" Command="{Binding ToggleEnvelopeCommand}"
-                          IsVisible="{Binding IsSelectedMassTransit}" />
-                </Grid>
-                <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8">
-                  <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
-                </Border>
-              </StackPanel>
-            </ScrollViewer>
-          </Border>
+          <views:MessageInspectorView Grid.Column="2" DataContext="{Binding Inspector}" />
         </Grid>
       </DockPanel>
     </Grid>

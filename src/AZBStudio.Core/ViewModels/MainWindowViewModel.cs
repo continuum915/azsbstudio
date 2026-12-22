@@ -98,7 +98,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
     [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand),
-        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
+        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(WatchLiveCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -243,6 +243,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         RoutingProblemCount = problems.Count;
+        LiveTails?.RefreshPlans();
         if (RoutingMap is not null)
         {
             RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
@@ -270,7 +271,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
         nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand), nameof(OpenCaptureCommand),
-        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
+        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(WatchLiveCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -844,7 +845,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRelayCommand[] commands =
         [
             RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
-            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand, ImportMessagesCommand, ForgetEntityCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, WatchLiveCommand, MoveDeadLettersCommand, MoveAllMessagesCommand, ImportMessagesCommand, ForgetEntityCommand,
         ];
         foreach (var command in commands)
         {
@@ -875,7 +876,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         var routing = row.IsRemoved || row.IsRule
             ? null
             : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled);
-        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate, _scheduledLog);
+        Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate, _scheduledLog, row.IsRemoved || row.IsRule ? null : LiveTails?.For(row.Path));
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
 

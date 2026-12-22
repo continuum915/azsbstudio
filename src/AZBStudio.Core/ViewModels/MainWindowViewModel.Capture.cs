@@ -12,6 +12,42 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty]
     public partial CapturesViewModel? Captures { get; private set; }
 
+    /// <summary>The connection's live tails, shown on each entity's Live tab.</summary>
+    [ObservableProperty]
+    public partial LiveTailsViewModel? LiveTails { get; private set; }
+
+    /// <summary>Something here may have a temporary subscription to remove before the app closes.</summary>
+    public bool IsWatching => Captures?.IsRecording == true || LiveTails?.IsAnyRunning == true;
+
+    /// <summary>Opens an entity on its Live tab. It isn't started: that can add temporary subscriptions.</summary>
+    [RelayCommand(CanExecute = nameof(CanCapture))]
+    private void WatchLive(EntityRowViewModel? row)
+    {
+        if ((row ?? Detail?.Row) is { } target)
+        {
+            OpenLive(target.Path);
+        }
+    }
+
+    /// <summary>From the toolbar's list of running tails.</summary>
+    [RelayCommand]
+    private void OpenLiveTail(LiveTailViewModel? tail)
+    {
+        if (tail is not null)
+        {
+            OpenLive(tail.Path);
+        }
+    }
+
+    private void OpenLive(EntityPath path)
+    {
+        Navigate(path);
+        if (Detail?.Path == path)
+        {
+            Detail.OpenTab(EntityTab.Live);
+        }
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState), nameof(ShowDetail))]
     public partial bool IsCaptureOpen { get; private set; }
@@ -64,20 +100,21 @@ public sealed partial class MainWindowViewModel
         }
 
         Captures = new CapturesViewModel(connection.Profile, connection.Entities, connection.Messages, _captureStore, () => Routing, _dialogs, EditAndSendCaptured);
+        LiveTails = new LiveTailsViewModel(new LiveTailContext(connection.Profile, connection.Entities, connection.Messages, _captureStore, () => Routing, MassTransit, _dialogs, EditAndSendCaptured));
         return Captures.LoadAsync(cancellationToken);
     }
 
-    /// <summary>Stops every capture and removes its temporary subscription. Call before the connection closes.</summary>
+    /// <summary>Stops every capture and live tail and removes their temporary subscriptions. Call before the connection closes.</summary>
     public async Task CloseCapturesAsync()
     {
         IsCaptureOpen = false;
-        if (Captures is not { } captures)
-        {
-            return;
-        }
-
-        await captures.DisposeAsync().ConfigureAwait(true);
+        var captures = Captures;
+        var tails = LiveTails;
+        await Task.WhenAll(
+            captures?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+            tails?.DisposeAsync().AsTask() ?? Task.CompletedTask).ConfigureAwait(true);
         Captures = null;
+        LiveTails = null;
     }
 
     private void EditAndSendCaptured(EntityPath path, Messaging.ServiceBusMessageView message)

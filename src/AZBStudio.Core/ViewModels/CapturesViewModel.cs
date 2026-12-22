@@ -48,7 +48,7 @@ public sealed partial class CapturesViewModel(
         try
         {
             var found = await store.ListAsync(profile.Id, cancellationToken).ConfigureAwait(true);
-            foreach (var saved in found)
+            foreach (var saved in found.Where(s => !s.Info.IsTail))
             {
                 Items.Add(new CaptureItemViewModel(saved));
             }
@@ -83,7 +83,14 @@ public sealed partial class CapturesViewModel(
                     await entities.DeleteAsync(subscription).ConfigureAwait(true);
                 }
 
-                await store.MarkSubscriptionRemovedAsync(capture.Info).ConfigureAwait(true);
+                if (capture.Info.IsTail)
+                {
+                    await store.DeleteAsync(capture.Info).ConfigureAwait(true);
+                }
+                else
+                {
+                    await store.MarkSubscriptionRemovedAsync(capture.Info).ConfigureAwait(true);
+                }
             }
 #pragma warning disable CA1031 // Tried again on the next connect.
             catch (Exception ex)
@@ -110,9 +117,9 @@ public sealed partial class CapturesViewModel(
     [NotifyCanExecuteChangedFor(nameof(StartCommand))]
     public partial string SqlFilterText { get; set; } = string.Empty;
 
-    private static readonly PollChoice DefaultPoll = new("twice a second", TimeSpan.FromMilliseconds(500));
+    internal static readonly PollChoice DefaultPoll = new("twice a second", TimeSpan.FromMilliseconds(500));
 
-    public IReadOnlyList<PollChoice> PollChoices { get; } =
+    public static IReadOnlyList<PollChoice> PollChoices { get; } =
     [
         new("4 times a second", TimeSpan.FromMilliseconds(250)),
         DefaultPoll,
@@ -300,36 +307,12 @@ public sealed partial class CapturesViewModel(
     public partial string? Status { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedMessage), nameof(SelectedBody), nameof(BodyTitle), nameof(SelectedProperties), nameof(SelectedMassTransit), nameof(IsSelectedMassTransit))]
-    [NotifyCanExecuteChangedFor(nameof(EditAndSendCommand))]
     public partial MessageRowViewModel? SelectedMessage { get; set; }
 
-    public bool HasSelectedMessage => SelectedMessage is not null;
+    partial void OnSelectedMessageChanged(MessageRowViewModel? value) => Inspector.Message = value;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedBody), nameof(BodyTitle), nameof(EnvelopeToggleText))]
-    public partial bool ShowEnvelope { get; set; }
-
-    public string EnvelopeToggleText => ShowEnvelope ? "Show message only" : "Show envelope";
-
-    [RelayCommand]
-    private void ToggleEnvelope() => ShowEnvelope = !ShowEnvelope;
-
-    public bool IsSelectedMassTransit => SelectedMessage?.IsMassTransit == true;
-
-    public string BodyTitle => IsSelectedMassTransit && !ShowEnvelope ? "Message" : "Body";
-
-    public string SelectedBody => SelectedMessage switch
-    {
-        null => string.Empty,
-        { Envelope: { } envelope } when !ShowEnvelope => envelope.Payload,
-        var row => MessagesViewModel.PrettyBody(row.Message.Body),
-    };
-
-    public IReadOnlyList<PropertyRow> SelectedProperties => SelectedMessage is { } row ? MessagesViewModel.Describe(row.Message) : [];
-
-    public IReadOnlyList<PropertyRow> SelectedMassTransit =>
-        SelectedMessage is { Envelope: { } envelope } row ? MessagesViewModel.DescribeMassTransit(envelope, row.Message) : [];
+    /// <summary>The selected message's details.</summary>
+    public MessageInspectorViewModel Inspector => field ??= new MessageInspectorViewModel(editAndSend is null ? null : EditAndSend);
 
     partial void OnSelectedChanged(CaptureItemViewModel? oldValue, CaptureItemViewModel? newValue)
     {
@@ -482,13 +465,10 @@ public sealed partial class CapturesViewModel(
         OnItemsChanged();
     }
 
-    private bool CanEditAndSend() => editAndSend is not null && SelectedMessage is not null;
-
     /// <summary>Opens "Routing &amp; send" on the captured topic or queue with this message loaded.</summary>
-    [RelayCommand(CanExecute = nameof(CanEditAndSend))]
-    private void EditAndSend()
+    private void EditAndSend(MessageRowViewModel row)
     {
-        if (Selected is { } item && SelectedMessage is { } row)
+        if (Selected is { } item)
         {
             editAndSend?.Invoke(item.Info.Path, row.Message);
         }

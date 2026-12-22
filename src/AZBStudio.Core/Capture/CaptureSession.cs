@@ -1,3 +1,4 @@
+using AZBStudio.Core.Diagnostics;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
@@ -40,6 +41,9 @@ public sealed class CaptureSession : IAsyncDisposable
     private const int ReceiveBatch = 100;
     private const int PeekPage = 250;
 
+    /// <summary>A tail is about now, so its subscription doesn't hold on to messages for long if reading stops.</summary>
+    private static readonly TimeSpan TailTimeToLive = TimeSpan.FromMinutes(5);
+
     private readonly IEntityManager _entities;
     private readonly IMessageService _messages;
     private readonly ICaptureStore _store;
@@ -50,6 +54,7 @@ public sealed class CaptureSession : IAsyncDisposable
     private readonly List<CaptureNote> _notes = [];
     private ICaptureWriter? _writer;
     private Task? _run;
+    private bool _subscriptionRemoved;
     private long _bytes;
     private DateTimeOffset _lastRead;
 
@@ -63,7 +68,7 @@ public sealed class CaptureSession : IAsyncDisposable
         TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(info);
-        if (info.Path.Kind is not (EntityKind.Topic or EntityKind.Queue))
+        if (info.Path.Kind is not (EntityKind.Topic or EntityKind.Queue) && !(info.IsTail && info.Path.Kind == EntityKind.Subscription))
         {
             throw new ArgumentException("Only topics and queues can be captured.", nameof(info));
         }
@@ -85,6 +90,12 @@ public sealed class CaptureSession : IAsyncDisposable
 
     /// <summary>Queue messages that came and went between two peeks, from jumps in the sequence numbers.</summary>
     public long Missed { get; private set; }
+
+    /// <summary>
+    /// A queue with nothing in it when this started: the first message seen has no number to be compared with, so ones
+    /// that went by before it aren't in <see cref="Missed"/>.
+    /// </summary>
+    public bool StartedEmpty { get; private set; }
 
     public string? Error { get; private set; }
 
@@ -126,7 +137,12 @@ public sealed class CaptureSession : IAsyncDisposable
         {
             try
             {
-                _writer = await _store.CreateAsync(Info).ConfigureAwait(true);
+                // A tail that only peeks has nothing to write down.
+                _writer = Info.IsTail && !Info.IsTopic ? null : await _store.CreateAsync(Info).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (Info.IsTail && ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Failure("Couldn't note a live tail's temporary subscription", ex);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -158,7 +174,25 @@ public sealed class CaptureSession : IAsyncDisposable
             _writer = null;
         }
 
+        if (Info.IsTail && _subscriptionRemoved)
+        {
+            await ForgetTailAsync().ConfigureAwait(true);
+        }
+
         SetState(Error is null ? CaptureState.Stopped : CaptureState.Failed);
+    }
+
+    /// <summary>The file only named the temporary subscription, which is gone.</summary>
+    private async Task ForgetTailAsync()
+    {
+        try
+        {
+            await _store.DeleteAsync(Info).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Failure("Couldn't delete a live tail's file", ex);
+        }
     }
 
     // ---- Topics ----
@@ -166,7 +200,7 @@ public sealed class CaptureSession : IAsyncDisposable
     private async Task CaptureTopicAsync()
     {
         var subscription = EntityPath.SubscriptionPath(Info.Path.Name, CaptureSubscription.NewName());
-        var seen = new HashSet<long>();
+        var seen = new RecentNumbers();
         var created = false;
         await SaveAsync(w => w.SubscriptionAsync(subscription.Name)).ConfigureAwait(true);
         try
@@ -225,7 +259,7 @@ public sealed class CaptureSession : IAsyncDisposable
     }
 
     /// <summary>Reads one batch. It's saved before it's completed, so a crash repeats messages rather than losing them.</summary>
-    private async Task<bool> ReadSubscriptionAsync(IMessageReader reader, HashSet<long> seen)
+    private async Task<bool> ReadSubscriptionAsync(IMessageReader reader, RecentNumbers seen)
     {
         // Not cancelled by Stop: messages locked by a cancelled receive would be lost with the subscription.
         var batch = await reader.ReceiveAsync(ReceiveBatch, _options.ReceiveWait).ConfigureAwait(true);
@@ -244,7 +278,7 @@ public sealed class CaptureSession : IAsyncDisposable
     /// Records messages sent just before Stop. Peeked, not received: a receive can come back empty while messages
     /// are still on their way, and the subscription is about to be deleted anyway.
     /// </summary>
-    private async Task ReadRestAsync(IMessageReader reader, HashSet<long> seen)
+    private async Task ReadRestAsync(IMessageReader reader, RecentNumbers seen)
     {
         long? from = null;
         while (!IsFull)
@@ -264,17 +298,24 @@ public sealed class CaptureSession : IAsyncDisposable
         _entities.CreateAsync(EntityDescriptor.From(subscription, new SubscriptionSettings
         {
             AutoDeleteOnIdle = IdleDelete,
-            DefaultMessageTimeToLive = TimeSpan.FromHours(1),
+            DefaultMessageTimeToLive = Info.IsTail ? TailTimeToLive : TimeSpan.FromHours(1),
             LockDuration = TimeSpan.FromMinutes(1),
-            UserMetadata = "Temporary: an AZBStudio message capture. Removed when the capture stops.",
-            Rules = [new RuleSettings("capture", string.IsNullOrWhiteSpace(Info.Filter) ? FilterSettings.True : FilterSettings.Sql(Info.Filter))],
+            UserMetadata = Info.IsTail
+                ? "Temporary: an AZBStudio live tail. Removed when it stops."
+                : "Temporary: an AZBStudio message capture. Removed when the capture stops.",
+            Rules = Info.Rules switch
+            {
+                null => [new RuleSettings("capture", string.IsNullOrWhiteSpace(Info.Filter) ? FilterSettings.True : FilterSettings.Sql(Info.Filter))],
+                [] => [new RuleSettings("none", FilterSettings.False)],
+                var copied => copied,
+            },
         }), cancellationToken);
 
     /// <summary>
     /// After a failed read: carries on if the subscription is still there (it kept everything sent meanwhile), or
     /// adds it again and notes the gap. Failing here too just means another retry, unless the topic is gone.
     /// </summary>
-    private async Task RestoreSubscriptionAsync(EntityPath subscription, HashSet<long> seen)
+    private async Task RestoreSubscriptionAsync(EntityPath subscription, RecentNumbers seen)
     {
         EntityDescriptor? topic;
         try
@@ -316,6 +357,7 @@ public sealed class CaptureSession : IAsyncDisposable
                 await _entities.DeleteAsync(subscription, timeout.Token).ConfigureAwait(true);
             }
 
+            _subscriptionRemoved = true;
             await SaveAsync(w => w.SubscriptionRemovedAsync()).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // Service Bus removes it itself once idle.
@@ -348,6 +390,7 @@ public sealed class CaptureSession : IAsyncDisposable
                     {
                         next = await FindEndAsync(reader, _stop.Token).ConfigureAwait(true);
                         started = true;
+                        StartedEmpty = next is null;
                     }
 
                     SetState(CaptureState.Recording);
@@ -476,7 +519,7 @@ public sealed class CaptureSession : IAsyncDisposable
         }
 #pragma warning restore CA1031
 
-        throw new NotSupportedException($"Queue {Info.Path.Name} no longer exists.");
+        throw new NotSupportedException($"{(Info.Path.Kind == EntityKind.Queue ? "Queue" : "Subscription")} {Info.Path} no longer exists.");
     }
 
     // ---- Shared ----
@@ -493,7 +536,11 @@ public sealed class CaptureSession : IAsyncDisposable
             return;
         }
 
-        await SaveAsync(w => w.AppendAsync(messages, Missed)).ConfigureAwait(true);
+        if (!Info.IsTail)
+        {
+            await SaveAsync(w => w.AppendAsync(messages, Missed)).ConfigureAwait(true);
+        }
+
         Count += messages.Count;
         _bytes += messages.Sum(m => (long)m.Body.Length);
         Captured?.Invoke(this, messages);
@@ -562,4 +609,38 @@ public sealed class CaptureSession : IAsyncDisposable
     private TimeSpan Longer(TimeSpan retry) => retry * 2 < _options.MaxRetry ? retry * 2 : _options.MaxRetry;
 
     private static string Clock(DateTimeOffset at) => at.ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// The sequence numbers read lately, to drop a message delivered twice. That happens within a lock's length, so the
+    /// oldest are forgotten and a tail left open for days doesn't grow.
+    /// </summary>
+    private sealed class RecentNumbers
+    {
+        private const int Capacity = 100_000;
+
+        private readonly HashSet<long> _set = [];
+        private readonly Queue<long> _order = [];
+
+        public bool Add(long number)
+        {
+            if (!_set.Add(number))
+            {
+                return false;
+            }
+
+            _order.Enqueue(number);
+            if (_order.Count > Capacity)
+            {
+                _set.Remove(_order.Dequeue());
+            }
+
+            return true;
+        }
+
+        public void Clear()
+        {
+            _set.Clear();
+            _order.Clear();
+        }
+    }
 }
