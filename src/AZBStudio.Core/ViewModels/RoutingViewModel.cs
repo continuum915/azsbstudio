@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
@@ -189,7 +188,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
         IDialogService? dialogs = null,
         ISendTemplateStore? templates = null,
         IScheduledLog? scheduledLog = null,
-        Action<EntityPath>? showScheduled = null)
+        Action<EntityPath>? showScheduled = null,
+        BulkSendViewModel? bulk = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
         _templates = templates;
@@ -202,6 +202,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
         _navigate = navigate;
         _time = time ?? TimeProvider.System;
         _dialogs = dialogs;
+        Bulk = bulk ?? new BulkSendViewModel(dialogs, _time);
+        BulkRateText = profile is AzureProfile ? "50" : string.Empty;
         _catalog = massTransit ?? new MessageTypeCatalog { Topology = new MassTransitTopology(graph) };
         Topology = _catalog.Topology;
 
@@ -265,7 +267,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
     /// <summary>Where Send goes: the entity itself, or the parent topic for a subscription.</summary>
     public EntityPath SendTarget { get; }
 
-    public string SendLabel => (IsScheduling ? "Schedule" : "Send") + (Path.Kind == EntityKind.Subscription ? $" to {SendTarget.Name}" : string.Empty);
+    public string SendLabel => (IsScheduling ? "Schedule" : _bulkCount is { } n ? $"Send {n:N0}" : "Send") + (Path.Kind == EntityKind.Subscription ? $" to {SendTarget.Name}" : string.Empty);
 
     // ---- Send later ----
 
@@ -305,6 +307,11 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
     partial void OnIsSchedulingChanged(bool value)
     {
+        if (value)
+        {
+            IsBulk = false;
+        }
+
         UpdateSchedule();
         OnPropertyChanged(nameof(HasScheduleError));
     }
@@ -524,7 +531,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
         if (value)
         {
             // Carry what was typed into the JSON box so switching doesn't lose it.
-            Json = ToJson(BuildFromFields());
+            Json = ToJson(Composer().FromFields());
         }
 
         Evaluate();
@@ -1154,22 +1161,11 @@ public sealed partial class RoutingViewModel : ViewModelBase
             : null;
         OnPropertyChanged(nameof(HasMessageTypeWarning));
         EnvelopePreview = MassTransitError is null && PlaceholderError is null
-            ? MassTransitEnvelope.Wrap(body, EnvelopeFor(_previewMessageId, _previewConversationId))
+            ? MassTransitEnvelope.Wrap(body, Composer().Envelope(_previewMessageId, _previewConversationId, _time.GetUtcNow()))
             : string.Empty;
         OnPropertyChanged(nameof(HasMassTransitError));
         SendCommand.NotifyCanExecuteChanged();
     }
-
-    private EnvelopeOptions EnvelopeFor(Guid messageId, Guid conversationId) => new()
-    {
-        MessageType = MessageType.Trim(),
-        Host = MassTransitEnvelope.HostFor(_profile),
-        Destination = SendTarget,
-        MessageId = messageId,
-        ConversationId = conversationId,
-        CorrelationId = string.IsNullOrWhiteSpace(CorrelationId) ? null : CorrelationId.Trim(),
-        SentTime = _time.GetUtcNow(),
-    };
 
     private void OnPropertyRowChanged(object? sender, PropertyChangedEventArgs e) => Evaluate();
 
@@ -1201,21 +1197,32 @@ public sealed partial class RoutingViewModel : ViewModelBase
     private void UseJson() => IsJsonMode = true;
 
     /// <summary>Builds the message from the active mode, or null when the JSON is unusable.</summary>
-    public TestMessage? CurrentMessage() => CurrentMessage(PreviewValues());
-
-    /// <summary>Builds the message with placeholders filled from <paramref name="values"/>.</summary>
-    private TestMessage? CurrentMessage(IReadOnlyDictionary<string, string> values)
+    public TestMessage? CurrentMessage()
     {
-        if (!IsJsonMode)
-        {
-            JsonError = null;
-            return BuildFromFields(values);
-        }
-
-        var msg = TestMessage.FromJson(TemplatePlaceholders.Fill(Json, values), out var error);
+        var message = Composer().ToMessage(PreviewValues(), out var error);
         JsonError = error;
-        return msg;
+        return message;
     }
+
+    /// <summary>The panel as it is now, ready to make messages from.</summary>
+    private MessageComposer Composer() => new()
+    {
+        Target = SendTarget,
+        Profile = _profile,
+        IsJsonMode = IsJsonMode,
+        Json = Json ?? string.Empty,
+        Subject = Subject ?? string.Empty,
+        CorrelationId = CorrelationId ?? string.Empty,
+        SessionId = SessionId ?? string.Empty,
+        ContentType = ContentType ?? string.Empty,
+        Properties = [.. Properties.Select(p => new TemplateProperty(p.Name ?? string.Empty, p.Value ?? string.Empty))],
+        IsMassTransit = IsMassTransitMode,
+        MessageType = MessageType ?? string.Empty,
+        Body = Body ?? string.Empty,
+
+        // An empty box with a default sends the default.
+        TypedValues = PlaceholderFields.Where(f => !f.IsMissing).ToDictionary(f => f.Name, f => f.Value.Length == 0 ? f.Default ?? string.Empty : f.Value, StringComparer.Ordinal),
+    };
 
     /// <summary>Re-runs the local route test. Cheap, so it runs on every edit.</summary>
     public void Evaluate()
@@ -1283,7 +1290,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
     }
 
     private bool CanSend() => _messages is not null && !IsReadOnly && (!IsJsonMode || JsonError is null) && (!IsMassTransitMode || MassTransitError is null)
-        && (!IsScheduling || ScheduleError is null) && PlaceholderError is null;
+        && (!IsScheduling || ScheduleError is null) && PlaceholderError is null
+        && (!IsBulk || (BulkError is null && !Bulk.IsRunning));
 
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync(CancellationToken cancellationToken)
@@ -1296,29 +1304,21 @@ public sealed partial class RoutingViewModel : ViewModelBase
             return;
         }
 
-        // Built-ins are new for each send; typed values are the same as the preview's.
-        var values = Values(TemplatePlaceholders.BuiltInValues(_time.GetUtcNow(), _time.LocalTimeZone, Guid.NewGuid()));
-        if (_messages is null || IsReadOnly || CurrentMessage(values) is not { } message || (IsMassTransitMode && MassTransitError is not null))
+        if (_messages is null || IsReadOnly || (IsMassTransitMode && MassTransitError is not null))
         {
             return;
         }
 
-        var body = TemplatePlaceholders.Fill(Body, values);
-        var outgoing = new OutgoingMessage(Encoding.UTF8.GetBytes(body))
+        if (IsBulk)
         {
-            Subject = message.Subject,
-            CorrelationId = message.CorrelationId,
-            SessionId = message.SessionId,
-            MessageId = message.MessageId,
-            ContentType = string.IsNullOrWhiteSpace(message.ContentType) ? null : message.ContentType,
-            ApplicationProperties = message.Properties,
-        };
-        string? massTransitId = null;
-        if (IsMassTransitMode)
+            await SendManyAsync(_messages).ConfigureAwait(true);
+            return;
+        }
+
+        // Built-ins are new for each send; typed values are the same as the preview's.
+        if (Composer().Compose(_time.GetUtcNow(), _time.LocalTimeZone) is not var (outgoing, body, massTransitId))
         {
-            var options = EnvelopeFor(Guid.NewGuid(), Guid.NewGuid()) with { CorrelationId = message.CorrelationId };
-            outgoing = MassTransitEnvelope.ToOutgoing(body, options, outgoing);
-            massTransitId = options.MessageId.ToString();
+            return;
         }
 
         DateTimeOffset? scheduleAt = null;
@@ -1446,30 +1446,6 @@ public sealed partial class RoutingViewModel : ViewModelBase
         Evaluate();
     }
 
-    /// <summary>The fields as a message; with <paramref name="values"/>, placeholders are filled in, otherwise kept as typed.</summary>
-    private TestMessage BuildFromFields(IReadOnlyDictionary<string, string>? values = null)
-    {
-        string Fill(string s) => values is null ? s : TemplatePlaceholders.Fill(s, values);
-        var props = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var row in Properties)
-        {
-            if (!string.IsNullOrWhiteSpace(row.Name))
-            {
-                props[row.Name.Trim()] = TestMessage.ParseValue(Fill(row.Value));
-            }
-        }
-
-        string? NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : Fill(s);
-        return new TestMessage
-        {
-            Subject = NullIfEmpty(Subject),
-            CorrelationId = NullIfEmpty(CorrelationId),
-            SessionId = NullIfEmpty(SessionId),
-            ContentType = NullIfEmpty(ContentType),
-            Properties = props,
-        };
-    }
-
     // ---- Placeholders ----
 
     /// <summary>One field per <c>{{name}}</c> in the panel (built-ins excluded), in the order they first appear.</summary>
@@ -1505,22 +1481,8 @@ public sealed partial class RoutingViewModel : ViewModelBase
 
     private string PreviewBody => TemplatePlaceholders.Fill(Body, PreviewValues());
 
-    private Dictionary<string, string> PreviewValues() =>
-        Values(TemplatePlaceholders.BuiltInValues(_time.GetUtcNow(), _time.LocalTimeZone, _previewGuid));
-
-    /// <summary>The typed values on top of the built-ins. An empty box with a default sends the default.</summary>
-    private Dictionary<string, string> Values(Dictionary<string, string> builtIns)
-    {
-        foreach (var field in PlaceholderFields)
-        {
-            if (!field.IsMissing)
-            {
-                builtIns[field.Name] = field.Value.Length == 0 ? field.Default ?? string.Empty : field.Value;
-            }
-        }
-
-        return builtIns;
-    }
+    private IReadOnlyDictionary<string, string> PreviewValues() =>
+        Composer().Values(TemplatePlaceholders.BuiltInValues(_time.GetUtcNow(), _time.LocalTimeZone, _previewGuid));
 
     /// <summary>The texts that are sent, in the active mode.</summary>
     private IEnumerable<string?> PlaceholderTexts()
@@ -1585,6 +1547,7 @@ public sealed partial class RoutingViewModel : ViewModelBase
                 ? $"Fill in {string.Join(", ", missing)} to send."
                 : null;
 
+        UpdateBulk(builtIns);
         BodyHasPlaceholders = TemplatePlaceholders.Find([Body]).Count > 0;
         ResolvedBody = BodyHasPlaceholders ? PreviewBody : string.Empty;
         SendCommand.NotifyCanExecuteChanged();

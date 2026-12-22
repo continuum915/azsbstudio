@@ -319,6 +319,11 @@ internal sealed class FakeMessageService : IMessageService
 
     public IMessageReader OpenReader(EntityPath path) => Reader?.Invoke(path) ?? new PerCallMessageReader(this, path);
 
+    /// <summary>Replaces the sender a bulk send opens; by default it goes through <see cref="SendAsync"/>.</summary>
+    public IMessageSender? Sender { get; set; }
+
+    public IMessageSender OpenSender(EntityPath path) => Sender ?? new PerCallMessageSender(this, path);
+
     public List<ServiceBusMessageView> Queue(EntityPath path, SubQueue subQueue = SubQueue.None)
     {
         if (!Store.TryGetValue((path, subQueue), out var list))

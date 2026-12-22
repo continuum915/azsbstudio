@@ -22,6 +22,9 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   export the matches (or checked messages) to JSON.
 - Replay: resend a peeked message as it is, or "Edit and send" it from Routing & send.
 - Saved send templates per entity and profile: save the send panel under a name and load it again later.
+- Send many: send the message in the panel up to 100,000 times, at a rate you set or as fast as the namespace takes them,
+  to test retries and concurrency. `{{$number}}` counts 1, 2, 3… and `{{$guid}}` is new in each. It keeps running while you
+  open other entities, waits when the namespace is busy, and can be stopped and continued.
 - Sessions: queues and subscriptions that require sessions list their session IDs, show one session's messages, lock a
   session to receive and settle from it, read, change or clear its stored state, and purge one session or all of them.
   Looking never locks a session.
@@ -161,7 +164,8 @@ message topics to both endpoints, and read a faulted message from an error queue
 selected delete, search, export, resend and the live counts dashboard. `SessionEmulatorTests` create a session-enabled
 queue and subscription and check listing, locking, settling, state and purge. `LiveTailEmulatorTests` watch an endpoint queue while a
 consumer empties it. `ImportEmulatorTests` export from one queue
-and import into another. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+and import into another. `BulkSendEmulatorTests` send one message
+370 times and check that each arrives once. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 ## Releasing
 

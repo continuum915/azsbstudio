@@ -57,7 +57,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         UpdateViewModel? updates = null)
     {
         Updates = updates;
-        updates?.IsAppBusy = () => IsImporting || (Detail is { } d && (d.Messages?.IsBusy == true || d.DeadLetters?.IsBusy == true || d.Scheduled?.IsBusy == true));
+        BulkSend = NewBulkSend(dialogs);
+        updates?.IsAppBusy = () => IsImporting || BulkSend.IsRunning || (Detail is { } d && (d.Messages?.IsBusy == true || d.DeadLetters?.IsBusy == true || d.Scheduled?.IsBusy == true));
         _captureStore = captures;
         _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
         _layouts = sidebarLayouts ?? new InMemorySidebarLayoutStore();
@@ -594,6 +595,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await CloseCompareAsync().ConfigureAwait(true);
         await CloseCapturesAsync().ConfigureAwait(true);
         await CloseImportAsync().ConfigureAwait(true);
+        await BulkSend.CloseAsync().ConfigureAwait(true);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(true);
@@ -875,7 +877,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IsCompareOpen = false;
         var routing = row.IsRemoved || row.IsRule
             ? null
-            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled);
+            : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled, bulk: BulkSend);
         Detail = new EntityDetailViewModel(row, _connection?.Entities, ConnectedProfile, routing, _connection?.Messages, _dialogs, MassTransit, ShowTemplate, _scheduledLog, row.IsRemoved || row.IsRule ? null : LiveTails?.For(row.Path));
         _ = Detail.RefreshStatsCommand.ExecuteAsync(null);
     }
@@ -977,6 +979,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         await CloseCompareAsync().ConfigureAwait(false);
         await CloseCapturesAsync().ConfigureAwait(false);
         await CloseImportAsync().ConfigureAwait(false);
+        await BulkSend.StopSendingAsync().ConfigureAwait(false);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(false);
