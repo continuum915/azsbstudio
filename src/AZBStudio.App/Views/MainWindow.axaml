@@ -23,6 +23,9 @@
     <DataTemplate DataType="vm:DashboardViewModel">
       <views:DashboardView />
     </DataTemplate>
+    <DataTemplate DataType="vm:CapturesViewModel">
+      <views:CaptureView />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Window.KeyBindings>
@@ -34,7 +37,7 @@
     <!-- Top bar -->
     <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,8">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="0,0,6,0" VerticalAlignment="Center">
           <Image Source="{StaticResource AppIconImage}" Width="22" Height="22" />
           <TextBlock Text="AZBStudio" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
@@ -214,8 +217,19 @@
                 Content="Live counts" Command="{Binding OpenDashboardCommand}"
                 ToolTip.Tip="Active, dead-letter and scheduled counts for every queue, subscription and topic, refreshed on a timer" />
 
-        <TextBlock Grid.Column="5" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
-        <Button Grid.Column="6" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh everything (F5). Shift+F5 or right-click refreshes one entity.">
+        <Button Grid.Column="5" Classes="btn" Classes.primary="{Binding IsCaptureOpen}" HorizontalAlignment="Left"
+                Command="{Binding OpenCaptureCommand}" ToolTip.Tip="Record messages as they're sent, without taking them from your consumers">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Capture" />
+            <Border Classes="problem-badge" IsVisible="{Binding Captures.IsRecording, FallbackValue=False}" VerticalAlignment="Center"
+                    ToolTip.Tip="{Binding Captures.RunningTip}">
+              <TextBlock Text="{Binding Captures.RunningCount, StringFormat='● {0}'}" />
+            </Border>
+          </StackPanel>
+        </Button>
+
+        <TextBlock Grid.Column="6" Text="{Binding SyncText}" Classes="muted small" VerticalAlignment="Center" />
+        <Button Grid.Column="7" Classes="btn" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh everything (F5). Shift+F5 or right-click refreshes one entity.">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="↻" />
             <TextBlock Text="Refresh" />
@@ -355,6 +369,8 @@
                 <MenuItem Header="Open dead-letter" Command="{Binding OpenDeadLetterCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
                 <MenuItem Header="Send…" Command="{Binding SendToCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Capture new messages…" Command="{Binding CaptureEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <Separator IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Edit…" Command="{Binding EditEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
@@ -498,6 +514,7 @@
         <ContentControl Content="{Binding Detail}" IsVisible="{Binding ShowDetail}" />
         <ContentControl Content="{Binding RoutingMap}" IsVisible="{Binding IsRoutingMapOpen}" />
         <ContentControl Content="{Binding Dashboard}" IsVisible="{Binding IsDashboardOpen}" />
+        <ContentControl Content="{Binding Captures}" IsVisible="{Binding IsCaptureOpen}" />
       </Panel>
     </Grid>
   </DockPanel>

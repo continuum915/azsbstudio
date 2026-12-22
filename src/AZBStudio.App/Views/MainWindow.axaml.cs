@@ -101,14 +101,49 @@ public partial class MainWindow : Window
 #pragma warning restore CA1031
     }
 
+    private bool _capturesClosed;
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
+
+        // Running captures have a temporary subscription to remove first; then the window closes for real.
+        if (!e.Cancel && !_capturesClosed && DataContext is MainWindowViewModel { Captures.IsRecording: true } vm)
+        {
+            e.Cancel = true;
+            _ = CloseAfterCapturesAsync(vm);
+            return;
+        }
+
         if (!e.Cancel && _profiles is not null)
         {
             _uiSettings.SidebarWidth = MainGrid.ColumnDefinitions[0].ActualWidth;
             _uiSettings.Save(AppPaths.UiSettingsFile);
         }
+    }
+
+    private async Task CloseAfterCapturesAsync(MainWindowViewModel vm)
+    {
+        if (!IsEnabled)
+        {
+            return; // Closed twice: already on its way.
+        }
+
+        IsEnabled = false;
+        vm.StatusMessage = "Stopping captures…";
+        try
+        {
+            // An unreachable namespace mustn't keep the window open: the subscription also deletes itself when idle.
+            await vm.CloseCapturesAsync().WaitAsync(TimeSpan.FromSeconds(8));
+        }
+#pragma warning disable CA1031 // Closing anyway.
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Stopping captures failed: {ex}");
+        }
+#pragma warning restore CA1031
+        _capturesClosed = true;
+        Close();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
