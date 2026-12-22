@@ -8,6 +8,7 @@ using AZBStudio.Core.Scheduling;
 using AZBStudio.Core.Secrets;
 using AZBStudio.Core.Services;
 using AZBStudio.Core.Templates;
+using AZBStudio.Core.Updates;
 using AZBStudio.Core.ViewModels;
 using AZBStudio.Emulator;
 using AZBStudio.ServiceBus;
@@ -35,6 +36,19 @@ internal static class ServiceCollectionExtensions
         services.AddSingleton<IViewFilterStore>(_ => new JsonViewFilterStore(AppPaths.ViewFiltersFile));
         services.AddSingleton<ISidebarLayoutStore>(_ => new JsonSidebarLayoutStore(AppPaths.SidebarLayoutsFile));
         services.AddSingleton<ICaptureStore>(_ => new JsonCaptureStore(AppPaths.CapturesDirectory));
+
+        services.AddSingleton(_ => UiSettings.Load(AppPaths.UiSettingsFile));
+        services.AddSingleton<AppUpdater>();
+        services.AddSingleton<IAppUpdater>(p => p.GetRequiredService<AppUpdater>());
+        services.AddSingleton(p =>
+        {
+            var settings = p.GetRequiredService<UiSettings>();
+            return new UpdateViewModel(p.GetRequiredService<IAppUpdater>(), settings.CheckForUpdates, on =>
+            {
+                settings.CheckForUpdates = on;
+                settings.Save(AppPaths.UiSettingsFile);
+            });
+        });
 
         services.AddSingleton<MainWindowViewModel>();
         services.AddSingleton<MainWindow>();

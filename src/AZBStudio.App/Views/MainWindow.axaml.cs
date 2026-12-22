@@ -10,7 +10,7 @@ public partial class MainWindow : Window
 {
     private readonly IProfileStore? _profiles;
     private readonly ISecretStore? _secrets;
-    private UiSettings _uiSettings = new();
+    private readonly UiSettings _uiSettings = new();
 
     // Parameterless constructor for the XAML designer.
     public MainWindow()
@@ -18,7 +18,7 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
-    public MainWindow(MainWindowViewModel viewModel, IProfileStore profiles, ISecretStore secrets)
+    public MainWindow(MainWindowViewModel viewModel, IProfileStore profiles, ISecretStore secrets, UiSettings uiSettings)
         : this()
     {
         DataContext = viewModel;
@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         // Restore the sidebar width the user last dragged it to.
-        _uiSettings = UiSettings.Load(AppPaths.UiSettingsFile);
+        _uiSettings = uiSettings;
         if (_uiSettings.SidebarWidth is double width && double.IsFinite(width))
         {
             var sidebar = MainGrid.ColumnDefinitions[0];
@@ -88,6 +88,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _ = vm.Updates?.RunAsync();
         try
         {
             await DefaultProfiles.EnsureAsync(_profiles, _secrets);

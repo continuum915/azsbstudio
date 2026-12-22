@@ -3,9 +3,12 @@ using System.Text.Json;
 namespace AZBStudio.App;
 
 /// <summary>Small window layout preferences remembered between runs.</summary>
-internal sealed class UiSettings
+public sealed class UiSettings
 {
     public double? SidebarWidth { get; set; }
+
+    /// <summary>Look for new versions of the app while it's open.</summary>
+    public bool CheckForUpdates { get; set; } = true;
 
     /// <summary>Reads the settings file, or returns defaults when it is missing or unreadable.</summary>
     public static UiSettings Load(string path)
