@@ -139,16 +139,9 @@ public sealed partial class MessagesViewModel
                 await Sessions.ReleaseForPurgeAsync().ConfigureAwait(true);
             }
 
-            var finished = false;
-            var progress = new Progress<int>(n =>
-            {
-                if (!finished)
-                {
-                    Status = $"{label}… {n:N0} of {messages.Count:N0}";
-                }
-            });
+            var progress = new StatusProgress<int>(n => Status = $"{label}… {n:N0} of {messages.Count:N0}");
             var result = await _messages!.SettleDeferredAsync(Path, messages, action, Sessions is not null, TransferOptions.WithEdit(DefaultEdit), progress, token).ConfigureAwait(true);
-            finished = true;
+            progress.Finish();
             if (result.Cancelled || result.StoppedReason is not null)
             {
                 // Some were never tried, so read the queue again to see which are still here.
