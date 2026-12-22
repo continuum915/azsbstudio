@@ -69,6 +69,43 @@ public sealed class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_startup_connect_that_fails_after_another_profile_is_picked_shows_no_error()
+    {
+        // The first profile is unreachable: its connect is slow and then refused, ignoring cancellation as the SDK's retries can.
+        var refuse = new TaskCompletionSource();
+        _connections.BeforeConnect = async profile =>
+        {
+            if (profile.Name == "Local")
+            {
+                await refuse.Task;
+                throw new InvalidOperationException("Connection refused");
+            }
+        };
+        var vm = Create();
+
+        var startup = vm.LoadProfilesCommand.ExecuteAsync(null);
+        await vm.SelectProfileCommand.ExecuteAsync(vm.Profiles[1]);
+        refuse.SetResult();
+        await startup;
+
+        Assert.Null(vm.ErrorText);
+        Assert.Equal("Prod", vm.ConnectedProfile?.Name);
+        Assert.False(vm.IsSyncing);
+        Assert.Equal(3, vm.Browser.EntityCount);
+    }
+
+    [Fact]
+    public async Task Connect_failure_names_the_profile_that_failed()
+    {
+        _connections.ConnectError = new InvalidOperationException("Connection refused");
+        var vm = Create();
+
+        await vm.LoadProfilesCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Could not connect to Local.", vm.ErrorText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Second_connect_shows_the_cache_before_syncing()
     {
         var vm = Create();

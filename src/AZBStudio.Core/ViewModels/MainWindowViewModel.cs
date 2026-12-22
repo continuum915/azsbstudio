@@ -34,6 +34,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     private IProfileConnection? _connection;
     private RuntimeCountsLoader? _counts;
     private CancellationTokenSource? _backgroundCts;
+
+    // The connect in flight. A newer connect cancels it, so its late result can't overwrite the newer one.
+    private CancellationTokenSource? _connectCts;
     private int _syncGeneration;
 
     public MainWindowViewModel(
@@ -476,24 +479,41 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             return;
         }
 
+        // Stop a connect still in flight (such as the one to the first profile at startup) before starting this one.
+        _connectCts?.Cancel();
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _connectCts = connectCts;
+        var token = connectCts.Token;
+        bool Superseded() => !ReferenceEquals(_connectCts, connectCts);
+
+        var item = ActiveProfile;
+        var profile = item.Profile;
         await DisconnectAsync().ConfigureAwait(true);
         ErrorText = null;
         IsSyncing = true;
-        var profile = ActiveProfile.Profile;
         try
         {
-            await LoadViewFilterAsync(profile.Id, cancellationToken).ConfigureAwait(true);
-            await LoadLayoutAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+            await LoadViewFilterAsync(profile.Id, token).ConfigureAwait(true);
+            await LoadLayoutAsync(profile.Id, token).ConfigureAwait(true);
 
             // Show the last-known entity list at once; the sync below reconciles it.
-            var cached = await _cache.LoadAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            var cached = await _cache.LoadAsync(profile.Id, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
             if (cached.Count > 0)
             {
                 Browser.Load(cached);
                 IsFromCache = true;
             }
 
-            _connection = await _connectionService.ConnectAsync(profile, cancellationToken).ConfigureAwait(true);
+            var connection = await _connectionService.ConnectAsync(profile, token).ConfigureAwait(true);
+            if (token.IsCancellationRequested)
+            {
+                await connection.DisposeAsync().ConfigureAwait(true);
+                token.ThrowIfCancellationRequested();
+            }
+
+            _connection = connection;
             ConnectedProfile = _connection.Profile;
             MassTransit = NewCatalog();
             MassTransit.Topology = new MassTransitTopology(Routing);
@@ -501,21 +521,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _counts = new RuntimeCountsLoader(_connection.Entities.GetRuntimeCountsAsync);
             _counts.EntityNotFound += OnEntityNotFound;
             StartBackgroundLoops();
-            await SyncAsync(cancellationToken).ConfigureAwait(true);
+            await SyncAsync(token).ConfigureAwait(true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!Superseded())
         {
             ErrorText = "Connect cancelled.";
         }
 #pragma warning disable CA1031 // Surface any connect failure in the UI rather than crash.
-        catch (Exception ex)
+        catch (Exception ex) when (!Superseded() && ex is not OperationCanceledException)
         {
-            ErrorText = $"Could not connect to {ActiveProfile.Name}. {ErrorMessages.Describe(ex, ActiveProfile.Profile)}";
+            // Name the profile this attempt was for, not whichever profile is active now.
+            ErrorText = $"Could not connect to {item.Name}. {ErrorMessages.Describe(ex, profile)}";
+        }
+        catch (Exception) when (Superseded())
+        {
+            // A newer connect replaced this one. Its result, success or failure, is no longer of interest.
         }
 #pragma warning restore CA1031
         finally
         {
-            IsSyncing = false;
+            if (!Superseded())
+            {
+                _connectCts = null;
+                IsSyncing = false;
+            }
         }
     }
 

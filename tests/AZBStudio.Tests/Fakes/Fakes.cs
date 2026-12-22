@@ -122,10 +122,20 @@ internal sealed class FakeConnectionService(params EntityDescriptor[] entities) 
         return Task.FromResult(TestResult);
     }
 
-    public Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default) =>
-        ConnectError is not null
-            ? Task.FromException<IProfileConnection>(ConnectError)
-            : Task.FromResult<IProfileConnection>(new FakeConnection(profile, Entities, Messages));
+    /// <summary>Awaited before a connect returns, so a test can hold one in flight or fail one profile only.</summary>
+    public Func<ConnectionProfile, Task>? BeforeConnect { get; set; }
+
+    public async Task<IProfileConnection> ConnectAsync(ConnectionProfile profile, CancellationToken cancellationToken = default)
+    {
+        if (BeforeConnect is not null)
+        {
+            await BeforeConnect(profile).ConfigureAwait(false);
+        }
+
+        return ConnectError is not null
+            ? throw ConnectError
+            : new FakeConnection(profile, Entities, Messages);
+    }
 
     private sealed class FakeConnection(ConnectionProfile profile, IEntityManager entities, IMessageService messages) : IProfileConnection
     {
