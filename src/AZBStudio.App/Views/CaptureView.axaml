@@ -1,0 +1,153 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.CaptureView"
+             x:DataType="vm:CapturesViewModel">
+  <DockPanel Margin="20,16,20,16">
+    <!-- New capture -->
+    <StackPanel DockPanel.Dock="Top" Spacing="10">
+      <TextBlock Classes="h1" Text="Capture messages" />
+      <Border Classes="card" Padding="14,12">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="2*,3*,Auto" ColumnSpacing="8">
+            <AutoCompleteBox Text="{Binding TargetText}" ItemsSource="{Binding TargetNames}" FilterMode="Contains"
+                             MinimumPrefixLength="0" MaxDropDownHeight="320" PlaceholderText="Topic or queue" />
+            <TextBox Grid.Column="1" Text="{Binding SqlFilterText}" IsVisible="{Binding IsTopicTarget}" FontFamily="{DynamicResource MonoFont}"
+                     PlaceholderText="Only messages matching (optional): region = 'EU'"
+                     ToolTip.Tip="A SQL filter, as in a subscription rule. Useful on a busy topic. Empty captures everything." />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsQueueTarget}">
+              <TextBlock Classes="muted" Text="Check" VerticalAlignment="Center" />
+              <ComboBox ItemsSource="{Binding PollChoices}" SelectedItem="{Binding Poll}" MinWidth="160"
+                        ToolTip.Tip="Checking more often misses fewer messages. On Azure each check counts as an operation." />
+            </StackPanel>
+            <Button Grid.Column="2" Classes="btn primary" Content="Start capture" Command="{Binding StartCommand}" />
+          </Grid>
+          <TextBlock Classes="small bad" TextWrapping="Wrap" Text="{Binding TargetProblem}"
+                     IsVisible="{Binding TargetProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding TargetNote}" />
+          <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding FedByText}"
+                     IsVisible="{Binding FedByText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </Border>
+      <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+
+    <Grid ColumnDefinitions="250,12,*" Margin="0,10,0,0" IsVisible="{Binding HasItems}">
+      <!-- Captures -->
+      <Border Classes="card" Padding="0">
+        <ListBox Classes="msgs" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Background="Transparent">
+          <!-- Not virtualized: a new capture is added at the top and selected at once, and the virtualizing panel then
+               shows the new row's content in the next row too. -->
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:CaptureItemViewModel">
+              <StackPanel Spacing="2" Margin="0,4">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                  <Border Classes="kb" Classes.k-queue="{Binding IsQueue}" Classes.k-topic="{Binding IsTopic}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding KindLetter}" />
+                  </Border>
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                  <Border Grid.Column="2" Classes="tag err" IsVisible="{Binding IsRunning}"><TextBlock Text="● REC" /></Border>
+                </Grid>
+                <TextBlock Classes="small" Text="{Binding CountText}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="muted small" Classes.bad="{Binding IsProblem}" Text="{Binding StateText}" TextWrapping="Wrap" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <!-- The open capture -->
+      <DockPanel Grid.Column="2" IsVisible="{Binding HasSelected}">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,10">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <TextBox Text="{Binding FilterText}" FontFamily="{DynamicResource MonoFont}" ToolTip.Tip="{x:Static vm:MessagesViewModel.FilterHelp}"
+                     PlaceholderText="Filter: text, subject:Order, region=EU, type:OrderSubmitted" />
+            <Button Grid.Column="1" Classes="btn" Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding Selected.IsRunning, FallbackValue=False}"
+                    ToolTip.Tip="Stop recording. What's captured is kept until you delete it." />
+            <Button Grid.Column="2" Classes="btn" Content="Export…" Command="{Binding ExportCommand}" ToolTip.Tip="Save the messages shown as a JSON file" />
+            <Button Grid.Column="3" Classes="btn danger" Content="Delete…" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this capture from this computer" />
+          </Grid>
+          <TextBlock Classes="muted small" Text="{Binding MatchText}" IsVisible="{Binding MatchText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Classes="muted small mono" Text="{Binding Selected.FilterText}" TextWrapping="Wrap"
+                     IsVisible="{Binding Selected.FilterText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+          <TextBlock Classes="small bad" Text="{Binding Selected.ProblemText}" TextWrapping="Wrap"
+                     IsVisible="{Binding Selected.ProblemText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+          <TextBlock Classes="small" Foreground="{DynamicResource Warn}" Text="{Binding Selected.MissedText}" TextWrapping="Wrap"
+                     IsVisible="{Binding Selected.MissedText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+          <TextBlock Classes="muted small" Text="{Binding Selected.NotesText}" TextWrapping="Wrap"
+                     IsVisible="{Binding Selected.NotesText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+        </StackPanel>
+
+        <Border DockPanel.Dock="Top" Classes="card" Padding="14,12" IsVisible="{Binding EmptyText, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding EmptyText}" />
+        </Border>
+
+        <Grid ColumnDefinitions="3*,12,2*" IsVisible="{Binding HasMessages}">
+          <Border Classes="card" Padding="0">
+            <ListBox Classes="msgs" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}" Background="Transparent">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:MessageRowViewModel">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,4">
+                    <StackPanel Spacing="1">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                        <Border Classes="tag mt" IsVisible="{Binding IsMassTransit}" ToolTip.Tip="MassTransit message"><TextBlock Text="MT" /></Border>
+                        <Border Classes="tag no" IsVisible="{Binding IsScheduled}" ToolTip.Tip="Scheduled when it was captured"><TextBlock Text="{Binding ScheduledTag}" /></Border>
+                      </StackPanel>
+                      <TextBlock Classes="muted small" Text="{Binding BodyPreview}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Classes="muted small" Text="{Binding EnqueuedText}" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Border>
+
+          <Border Grid.Column="2" Classes="card" Padding="0" IsVisible="{Binding HasSelectedMessage}">
+            <ScrollViewer>
+              <StackPanel Spacing="8" Margin="14,12">
+                <Button Classes="btn sm" Content="Edit and send" Command="{Binding EditAndSendCommand}"
+                        ToolTip.Tip="Open Routing &amp; send with this message loaded, to send it again as it is or changed" />
+                <StackPanel Spacing="8" IsVisible="{Binding IsSelectedMassTransit}">
+                  <TextBlock Classes="section" Text="MassTransit" />
+                  <ItemsControl ItemsSource="{Binding SelectedMassTransit}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PropertyRow">
+                        <Grid ColumnDefinitions="140,*" Margin="0,2">
+                          <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+                <TextBlock Classes="section" Text="Properties" />
+                <ItemsControl ItemsSource="{Binding SelectedProperties}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PropertyRow">
+                      <Grid ColumnDefinitions="140,*" Margin="0,2">
+                        <TextBlock Classes="muted small" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                        <SelectableTextBlock Grid.Column="1" Classes="small" Text="{Binding Value}" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="section" Text="{Binding BodyTitle}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Classes="btn ghost sm" Content="{Binding EnvelopeToggleText}" Command="{Binding ToggleEnvelopeCommand}"
+                          IsVisible="{Binding IsSelectedMassTransit}" />
+                </Grid>
+                <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,8">
+                  <SelectableTextBlock Classes="mono" Text="{Binding SelectedBody}" TextWrapping="Wrap" />
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</UserControl>

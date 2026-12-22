@@ -21,6 +21,9 @@ internal static class AppPaths
     /// <summary>Each profile's sidebar layout: tree or flat, and which groups are open.</summary>
     public static string SidebarLayoutsFile => Path.Combine(DataDirectory, "sidebar-layouts.json");
 
+    /// <summary>Captured messages: a folder per profile, a file per capture.</summary>
+    public static string CapturesDirectory => Path.Combine(DataDirectory, "captures");
+
     /// <summary>Window layout preferences, such as the sidebar width.</summary>
     public static string UiSettingsFile => Path.Combine(DataDirectory, "ui-settings.json");
 
