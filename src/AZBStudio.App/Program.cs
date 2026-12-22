@@ -2,18 +2,31 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using AZBStudio.Core.Diagnostics;
 using AZBStudio.ServiceBus;
+using Velopack;
 
 namespace AZBStudio.App;
 
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
         using var sdkLog = StartLog();
         try
         {
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            // First of all: the installer and updater start the app with arguments that this handles before exiting.
+            // A downloaded update is installed here too, unless another copy is running from the files it replaces.
+            VelopackApp.Build()
+                .SetLogger(new UpdateLog())
+                .SetAutoApplyOnStartup(!AppUpdater.AnotherCopyIsRunning)
+                .Run();
+
+            if (args is ["--update"])
+            {
+                return AppUpdater.UpdateFromCommandLine();
+            }
+
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception ex)
         {
@@ -25,8 +38,7 @@ internal static class Program
     private static IDisposable StartLog()
     {
         AppLog.Start(new RollingLogFile(AppPaths.LogFile));
-        var version = typeof(Program).Assembly.GetName().Version;
-        AppLog.Info($"AZBStudio {version} on {RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture}), {RuntimeInformation.FrameworkDescription}");
+        AppLog.Info($"AZBStudio {AppUpdater.Version} on {RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture}), {RuntimeInformation.FrameworkDescription}");
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             if (e.ExceptionObject is Exception ex)

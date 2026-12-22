@@ -53,8 +53,11 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IScheduledLog? scheduledLog = null,
         IViewFilterStore? viewFilters = null,
         ISidebarLayoutStore? sidebarLayouts = null,
-        ICaptureStore? captures = null)
+        ICaptureStore? captures = null,
+        UpdateViewModel? updates = null)
     {
+        Updates = updates;
+        updates?.IsAppBusy = () => Detail is { } d && (d.Messages?.IsBusy == true || d.DeadLetters?.IsBusy == true || d.Scheduled?.IsBusy == true);
         _captureStore = captures;
         _viewFilters = viewFilters ?? new InMemoryViewFilterStore();
         _layouts = sidebarLayouts ?? new InMemorySidebarLayoutStore();
@@ -84,6 +87,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             }
         };
     }
+
+    /// <summary>The app's version and updates.</summary>
+    public UpdateViewModel? Updates { get; }
 
     /// <summary>The sidebar.</summary>
     public EntityBrowserViewModel Browser { get; } = new();

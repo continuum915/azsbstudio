@@ -278,6 +278,29 @@
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,4">
       <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" DataContext="{Binding Updates}">
+        <TextBlock Text="{Binding BlockedText}" Classes="small" Foreground="{DynamicResource Warn}" VerticalAlignment="Center" />
+        <Button Classes="btn primary sm" Content="{Binding RestartText}" Command="{Binding RestartCommand}" IsVisible="{Binding IsReady}"
+                ToolTip.Tip="Closes AZBStudio, installs the new version and opens it again" />
+        <Button Classes="btn ghost sm" Content="{Binding VersionText}" ToolTip.Tip="Version and updates">
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight">
+              <StackPanel Width="300" Spacing="10" Margin="4">
+                <TextBlock FontWeight="SemiBold" Text="{Binding VersionText, StringFormat='AZBStudio {0}'}" />
+                <TextBlock Text="{Binding Status}" Classes="small" TextWrapping="Wrap"
+                           IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <CheckBox IsChecked="{Binding CheckAutomatically}" IsVisible="{Binding CanUpdate}">
+                  <TextBlock Text="Download new versions from GitHub automatically" Classes="small" TextWrapping="Wrap" />
+                </CheckBox>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Classes="btn sm" Content="Check now" Command="{Binding CheckCommand}" IsVisible="{Binding CanUpdate}" />
+                  <HyperlinkButton Content="Release notes" NavigateUri="{Binding ReleasesPage}" FontSize="12" />
+                </StackPanel>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </StackPanel>
       <Button DockPanel.Dock="Right" Classes="btn ghost sm" Content="Open log" Command="{Binding OpenLogCommand}"
               ToolTip.Tip="What the app and Azure said, for working out failures. It holds no keys or message bodies." />
       <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">

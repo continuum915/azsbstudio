@@ -8,6 +8,8 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Authors>AZBStudio contributors</Authors>
     <Product>AZBStudio</Product>
+    <!-- A release passes its tag as the version. -->
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
 </Project>
