@@ -274,4 +274,34 @@ public sealed class MoveMessagesTests : IAsyncDisposable
         readOnly.SelectedMessage = new MessageRowViewModel(FakeMessageService.Message(1));
         Assert.False(readOnly.MoveOrCopyCommand.CanExecute(null));
     }
+
+    [Fact]
+    public async Task Move_all_reads_past_the_loaded_page_and_moves_everything()
+    {
+        _service.Queue(ErrorQueue).AddRange(Enumerable.Range(1, 80).Select(i => FakeMessageService.Message(i)));
+        var vm = Messages(ErrorQueue, SubQueue.None);
+        await vm.PeekCommand.ExecuteAsync(null);
+        Assert.Equal(50, vm.Messages.Count);
+        Assert.True(vm.ShowsMoveAll);
+        _dialogs.OnMoveMessages = d =>
+        {
+            Assert.Equal(80, d.Count);
+            Assert.Empty(d.Problems);
+            d.SaveCommand.Execute(null);
+        };
+
+        await vm.MoveAllCommand.ExecuteAsync(null);
+
+        Assert.Equal(80, Assert.Single(_service.Moves).Sequences.Count);
+        Assert.Equal("Moved to order-service: 80 messages.", vm.Status);
+        Assert.Empty(vm.Messages);
+    }
+
+    [Fact]
+    public void Move_all_is_offered_on_dead_letters_and_side_queues_only()
+    {
+        Assert.True(Messages(Payments, SubQueue.DeadLetter).ShowsMoveAll);
+        Assert.True(Messages(EntityPath.Queue("order-service_skipped"), SubQueue.None).ShowsMoveAll);
+        Assert.False(Messages(Payments, SubQueue.None).ShowsMoveAll);
+    }
 }

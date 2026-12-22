@@ -361,6 +361,10 @@
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="New subscription…" Command="{Binding NewEntityCommand}" CommandParameter="subscription"
                           IsVisible="{Binding Browser.SelectedRow.IsTopic, FallbackValue=False}" />
+                <MenuItem Header="Move all to…" Command="{Binding MoveAllMessagesCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsSideQueue, FallbackValue=False}" />
+                <MenuItem Header="Move dead letters to…" Command="{Binding MoveDeadLettersCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
                 <MenuItem Header="Purge…" Command="{Binding PurgeMessagesCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
                 <MenuItem Header="Delete…" Command="{Binding DeleteEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"

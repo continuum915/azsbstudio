@@ -246,6 +246,9 @@ public sealed partial class EntityRowViewModel : SidebarRow
     /// <summary>A queue or subscription that still exists: it has messages to peek or purge.</summary>
     public bool HoldsMessages => HasCounts && !IsRemoved;
 
+    /// <summary>A MassTransit error or skipped queue, judged by its name: everything in it is usually meant to leave.</summary>
+    public bool IsSideQueue => Kind == EntityKind.Queue && !IsRemoved && Filtering.EntityViewFilter.RoleOf(Name) != Filtering.QueueRole.Endpoint;
+
     /// <summary>Routing problems on this entity (broken forward, no rules…), for the sidebar badge.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasProblem))]
