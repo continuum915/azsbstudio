@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AZBStudio.Core.ViewModels"
+        x:Class="AZBStudio.App.Views.AddEntityWindow"
+        Icon="/Assets/azbstudio.ico"
+        x:DataType="vm:AddEntityViewModel"
+        Title="Add by name"
+        Width="480" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="20" Spacing="14">
+    <TextBlock Text="Add by name" Classes="h1" />
+    <TextBlock Classes="muted" TextWrapping="Wrap" Text="Adds something that already exists to your list. Nothing is created on Azure." />
+    <StackPanel Orientation="Horizontal" Spacing="16">
+      <RadioButton GroupName="Kind" Content="Queue" IsChecked="{Binding IsQueue}" />
+      <RadioButton GroupName="Kind" Content="Topic" IsChecked="{Binding IsTopic}" />
+      <RadioButton GroupName="Kind" Content="Subscription" IsChecked="{Binding IsSubscription}" />
+    </StackPanel>
+    <StackPanel Spacing="4" IsVisible="{Binding IsSubscription}">
+      <TextBlock Text="Topic name" Classes="muted small" />
+      <TextBox Text="{Binding Topic}" />
+    </StackPanel>
+    <StackPanel Spacing="4">
+      <TextBlock Text="{Binding NameLabel}" Classes="muted small" />
+      <TextBox x:Name="NameBox" Text="{Binding Name}" />
+    </StackPanel>
+    <CheckBox Content="It uses sessions" IsChecked="{Binding RequiresSession}" IsVisible="{Binding HoldsMessages}" />
+    <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding IsTopic}"
+               Text="A topic can't be checked without sending to it, so make sure the name is right." />
+    <TextBlock Text="{Binding Problem}" Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <TextBlock Text="{Binding Error}" Foreground="{DynamicResource Err}" Classes="small" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <TextBlock Text="Checking…" Classes="muted small" VerticalAlignment="Center" IsVisible="{Binding IsChecking}" />
+      <Button Classes="btn" Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True" />
+      <Button Classes="btn primary" Content="Add" Command="{Binding AddCommand}" IsDefault="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>

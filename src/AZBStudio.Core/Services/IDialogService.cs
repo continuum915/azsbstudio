@@ -19,6 +19,12 @@ public interface IDialogService
     /// <summary>Shows the entity editor modally. Check <see cref="EntityEditorViewModel.Saved"/> afterwards.</summary>
     Task EditEntityAsync(EntityEditorViewModel editor);
 
+    /// <summary>Shows the add-by-name dialog modally. Check <see cref="AddEntityViewModel.Saved"/> afterwards.</summary>
+    Task AddEntityAsync(AddEntityViewModel dialog) => Task.CompletedTask;
+
+    /// <summary>Opens the diagnostic log in the system's text viewer.</summary>
+    Task OpenLogAsync() => Task.CompletedTask;
+
     /// <summary>Asks for one existing file, e.g. a contracts DLL. Returns its local path, or null when cancelled.</summary>
     Task<string?> PickFileAsync(string title, string filterName, string pattern);
 

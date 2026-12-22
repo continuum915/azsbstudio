@@ -40,6 +40,8 @@
     <ScrollViewer>
       <StackPanel Margin="20" Spacing="14">
         <TextBlock Text="{Binding Title}" Classes="h1" />
+        <TextBlock Classes="muted small" TextWrapping="Wrap" IsVisible="{Binding IsBasicTier}"
+                   Text="This namespace is on the Basic tier, which has no forwarding, sessions, duplicate detection or default time to live." />
 
         <Grid ColumnDefinitions="190,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="12">
           <TextBlock Text="Name" VerticalAlignment="Center" Classes="muted" />
@@ -52,21 +54,21 @@
           <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding LockDuration}" Width="120" HorizontalAlignment="Left" PlaceholderText="1m" IsVisible="{Binding IsReceivable}" />
 
           <TextBlock Grid.Row="3" Text="Message time to live" VerticalAlignment="Center" Classes="muted" />
-          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding DefaultTimeToLive}" Width="160" HorizontalAlignment="Left" PlaceholderText="never (e.g. 14d)" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding DefaultTimeToLive}" IsEnabled="{Binding HasFullTier}" Width="160" HorizontalAlignment="Left" PlaceholderText="never (e.g. 14d)" />
 
           <TextBlock Grid.Row="4" Text="Forward to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
-          <AutoCompleteBox Grid.Row="4" Grid.Column="1" Text="{Binding ForwardTo}" ItemsSource="{Binding ForwardTargets}"
+          <AutoCompleteBox Grid.Row="4" Grid.Column="1" Text="{Binding ForwardTo}" IsEnabled="{Binding HasFullTier}" ItemsSource="{Binding ForwardTargets}"
                            FilterMode="ContainsOrdinal" MinimumPrefixLength="0" PlaceholderText="nothing (messages stay here)" IsVisible="{Binding IsReceivable}" />
 
           <TextBlock Grid.Row="5" Text="Forward dead letters to" VerticalAlignment="Center" Classes="muted" IsVisible="{Binding IsReceivable}" />
-          <AutoCompleteBox Grid.Row="5" Grid.Column="1" Text="{Binding ForwardDeadLetteredTo}" ItemsSource="{Binding ForwardTargets}"
+          <AutoCompleteBox Grid.Row="5" Grid.Column="1" Text="{Binding ForwardDeadLetteredTo}" IsEnabled="{Binding HasFullTier}" ItemsSource="{Binding ForwardTargets}"
                            FilterMode="ContainsOrdinal" MinimumPrefixLength="0" PlaceholderText="its own dead-letter queue" IsVisible="{Binding IsReceivable}" />
 
           <TextBlock Grid.Row="6" Text="Options" Classes="muted" VerticalAlignment="Top" Margin="0,6,0,0" />
           <StackPanel Grid.Row="6" Grid.Column="1" Spacing="4">
-            <CheckBox Content="Requires sessions (can't change later)" IsChecked="{Binding RequiresSession}" IsEnabled="{Binding IsNew}" IsVisible="{Binding IsReceivable}" />
+            <CheckBox Content="Requires sessions (can't change later)" IsChecked="{Binding RequiresSession}" IsEnabled="{Binding CanChooseSessions}" IsVisible="{Binding IsReceivable}" />
             <CheckBox Content="Dead-letter expired messages" IsChecked="{Binding DeadLetterOnExpiration}" IsVisible="{Binding IsReceivable}" />
-            <CheckBox Content="Duplicate detection (can't change later)" IsChecked="{Binding RequiresDuplicateDetection}" IsEnabled="{Binding IsNew}" IsVisible="{Binding HasDuplicateDetection}" />
+            <CheckBox Content="Duplicate detection (can't change later)" IsChecked="{Binding RequiresDuplicateDetection}" IsEnabled="{Binding CanChooseDuplicateDetection}" IsVisible="{Binding HasDuplicateDetection}" />
           </StackPanel>
         </Grid>
 

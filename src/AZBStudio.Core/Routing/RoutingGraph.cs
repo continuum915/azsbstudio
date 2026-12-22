@@ -214,7 +214,7 @@ public sealed class RoutingGraph
                 }
             }
 
-            if (e.Settings is SubscriptionSettings s)
+            if (e.Settings is SubscriptionSettings { AddedByName: not true } s)
             {
                 if (s.Rules.Count == 0)
                 {
@@ -232,7 +232,7 @@ public sealed class RoutingGraph
             }
         }
 
-        foreach (var topic in _topLevel.Values.Where(t => t.Path.Kind == EntityKind.Topic))
+        foreach (var topic in _topLevel.Values.Where(t => t.Path.Kind == EntityKind.Topic && t.Settings?.AddedByName != true))
         {
             if (SubscriptionsOf(topic.Path.Name).Count == 0)
             {

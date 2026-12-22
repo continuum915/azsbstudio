@@ -32,7 +32,7 @@ public class ProfileEditorViewModelTests
     }
 
     [Fact]
-    public void Entity_scoped_connection_string_is_rejected()
+    public void Entity_scoped_connection_string_keeps_the_entity_it_is_for()
     {
         var editor = new ProfileEditorViewModel(_connections)
         {
@@ -41,7 +41,8 @@ public class ProfileEditorViewModelTests
             ConnectionString = "Endpoint=sb://a.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v;EntityPath=orders",
         };
 
-        Assert.Contains("EntityPath", editor.ValidationError, StringComparison.Ordinal);
+        Assert.Null(editor.ValidationError);
+        Assert.Equal("orders", Assert.IsType<AzureProfile>(editor.Build().Profile).EntityPath);
     }
 
     [Fact]

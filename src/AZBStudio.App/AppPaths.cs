@@ -27,6 +27,9 @@ internal static class AppPaths
     /// <summary>Window layout preferences, such as the sidebar width.</summary>
     public static string UiSettingsFile => Path.Combine(DataDirectory, "ui-settings.json");
 
+    /// <summary>The diagnostic log; older ones sit beside it as azbstudio.1.log and so on.</summary>
+    public static string LogFile => Path.Combine(DataDirectory, "logs", "azbstudio.log");
+
     /// <summary>One SQLite entity cache per profile.</summary>
     public static string EntityCacheFile(Guid profileId) => Path.Combine(DataDirectory, "cache", $"{profileId:N}.db");
 }

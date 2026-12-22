@@ -16,6 +16,9 @@ public sealed record AzureProfile : ConnectionProfile
     /// </summary>
     public string? FullyQualifiedNamespace { get; init; }
 
+    /// <summary>The one entity the connection string is for (its EntityPath), or null for a namespace-wide key.</summary>
+    public string? EntityPath { get; init; }
+
     public EntraCredentialKind EntraCredential { get; init; } = EntraCredentialKind.InteractiveBrowser;
 
     /// <summary>Optional tenant for Entra ID sign-in. Null uses the account's home tenant.</summary>

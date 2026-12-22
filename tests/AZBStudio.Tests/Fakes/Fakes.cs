@@ -61,6 +61,19 @@ internal sealed class FakeDialogService : IDialogService
 
     public Task EditEntityAsync(EntityEditorViewModel editor) => OnEditEntity?.Invoke(editor) ?? Task.CompletedTask;
 
+    /// <summary>Fills in the add-by-name dialog and presses Add; leave null to cancel.</summary>
+    public Func<AddEntityViewModel, Task>? OnAddEntity { get; set; }
+
+    public Task AddEntityAsync(AddEntityViewModel dialog) => OnAddEntity?.Invoke(dialog) ?? Task.CompletedTask;
+
+    public int LogsOpened { get; private set; }
+
+    public Task OpenLogAsync()
+    {
+        LogsOpened++;
+        return Task.CompletedTask;
+    }
+
     public string? PickedFile { get; set; }
 
     public Task<string?> PickFileAsync(string title, string filterName, string pattern) => Task.FromResult(PickedFile);
@@ -157,9 +170,25 @@ internal sealed class FakeEntityManager(IEnumerable<EntityDescriptor> entities) 
 
     public int ListCalls { get; private set; }
 
+    /// <summary>What listing the queues throws.</summary>
+    public Exception? ListError { get; set; }
+
+    /// <summary>What asking for the namespace throws.</summary>
+    public Exception? NamespaceError { get; set; }
+
+    public NamespaceInfo? Namespace { get; set; }
+
+    public Task<NamespaceInfo?> GetNamespaceAsync(CancellationToken cancellationToken = default) =>
+        NamespaceError is not null ? Task.FromException<NamespaceInfo?>(NamespaceError) : Task.FromResult(Namespace);
+
     public async IAsyncEnumerable<EntityDescriptor> ListQueuesAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ListCalls++;
+        if (ListError is not null)
+        {
+            throw ListError;
+        }
+
         foreach (var e in All.Where(e => e.Path.Kind == EntityKind.Queue).ToList())
         {
             await Task.Yield();

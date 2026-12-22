@@ -414,3 +414,38 @@ so later changes can tell what they would be undoing.
   consumers hold are reported and the rest carry on; a lock this app holds on one of them is released first.
 - **Purge leaves deferred messages**, because receive-and-delete never returns them and a consumer may still want them.
   The confirmation and the result say so.
+
+## Real Azure: limits, rights, tiers and the log
+
+- **None of this has run against a real namespace yet.** HTTP failures are played to the real SDK client in
+  `RealAzureTests`, messaging failures are the SDK's own exceptions with Azure's documented wording, and the emulator
+  confirms nothing else changed. The first real connection should be checked against this section.
+- **Failures are sorted by the SDK's fixed wording, never by a bare number.** `ServiceErrors` reads "(ServiceBusy)",
+  "Status: 503" and "SubCode=40000". It used to look for "401" and "404" anywhere in the text, but Azure ends every
+  message with a tracking ID that can hold those digits, so a timeout could mark a queue as deleted.
+- **Management requests are paced on Azure: a burst of 70, then 70 a second.** Basic and Standard give a namespace 1,000
+  credits a second for everything that uses it, and a management request costs 10, so an unpaced sync could throttle the
+  namespace's own applications. The cost is that a sync needing 1,500 requests takes about 20 seconds. Premium has no
+  credit limit and isn't paced, and neither is the emulator.
+- **A throttled request is retried five times, others twice.** Being throttled only takes waiting, while an unreachable
+  namespace should be reported within seconds. A throttled answer holds back every request for 2 seconds (or what Azure
+  asks for). Sidebar counts then pause for 30 seconds and the dashboard skips ahead by the same, doubling up to 5
+  minutes. The SDK already waits and retries for messages, so nothing was added there.
+- **A key that can't list still connects.** Listing needs the Manage right (or the Data Owner role); reading and sending
+  don't. The connection goes on with a banner, and queues, topics and subscriptions are added by name. A namespace
+  answers any valid namespace key about itself, so a namespace key refused there too is reported as an error. Entra ID
+  accounts and keys for one entity (`EntityPath`, no longer rejected) can be refused there and still work.
+- **What was added by name says what isn't known.** Its settings, rules and forwarding can't be read, so the app doesn't
+  show defaults as facts or call it a routing problem. Sessions are asked for when adding. The names live in the entity
+  cache, so "Clear cache" is off meanwhile, and a later listing with more rights replaces them.
+- **Counts stop once they're refused,** until the next manual refresh. Editing, creating, deleting and Live counts are off
+  without the right to list; purge and move stay, since they only need rights on messages.
+- **The tier is read on connect and shown in the status bar.** On Basic, topics aren't asked for or offered, and the
+  editor turns off sessions, duplicate detection, forwarding and time to live. When the tier can't be read, nothing is
+  ruled out. A raised Premium message size limit is kept when an entity is recreated.
+- **The log is `logs/azbstudio.log`** in the app-data folder: 2 MB, then four older files. "Open log" is in the status bar
+  and on the error banner. It has connects, syncs, every failure shown in the app with its full text and tracking ID,
+  failed or slow management requests, and the Azure SDK's warnings.
+- **No connection strings, keys, tokens or message bodies in it.** Nothing passes them to the log, request headers are
+  never written, parse errors (which quote their input) are logged without their text, and everything goes through
+  `LogRedactor` as a second line of defence. Entity names, the namespace host and profile names are in it.

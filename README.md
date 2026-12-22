@@ -82,6 +82,17 @@ Keys and connection strings never go into `profiles.json`. They are kept in the 
 Windows Credential Manager, the macOS login keychain, or the Linux Secret Service through `secret-tool`
 (install `libsecret-tools`). Without one, AZBStudio keeps secrets in memory and shows a warning.
 
+### Keys and roles with few rights
+
+Listing entities, counts and settings need a SAS key with Manage, or the Azure Service Bus Data Owner role. With less than
+that (a Listen or Send key, a key for one entity, or the Data Receiver or Data Sender role) AZBStudio still connects:
+use "Add by name…" to add the queues, topics and subscriptions you work with.
+
+### Diagnostic log
+
+"Open log" in the status bar opens `AZBStudio/logs/azbstudio.log` in your app-data folder. It holds no keys, tokens or
+message bodies, but does name your profiles, namespace and entities, so look through it before sharing it.
+
 ## Local emulator
 
 `emulator/` has a compose file for the Service Bus emulator and SQL Server, plus a `Config.json`

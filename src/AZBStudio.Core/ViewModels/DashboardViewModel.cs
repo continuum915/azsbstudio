@@ -214,6 +214,8 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
     private readonly List<DashboardRowViewModel> _all;
     private CancellationTokenSource? _loop;
     private bool _refreshing;
+    private int _throttles;
+    private DateTimeOffset _pausedUntil = DateTimeOffset.MinValue;
 
     public DashboardViewModel(
         IEnumerable<EntityRowViewModel> entities,
@@ -410,7 +412,7 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
             using var timer = new PeriodicTimer(interval, _time);
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(true))
             {
-                if (!IsPaused && _isActive())
+                if (!IsPaused && _isActive() && _time.GetUtcNow() >= _pausedUntil)
                 {
                     await RefreshAsync(cancellationToken).ConfigureAwait(true);
                 }
@@ -435,15 +437,18 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
         try
         {
             IReadOnlyList<(DashboardRowViewModel Row, EntityRuntimeCounts? Counts, string? Error)> results;
+            var throttled = false;
             try
             {
                 var fetched = await _fetch([.. _all.Select(r => r.Path)], cancellationToken).ConfigureAwait(true);
+                throttled = fetched.Any(r => r.Error is not null && ServiceErrors.Classify(r.Error) == ServiceErrorKind.Throttled);
                 results = [.. _all.Zip(fetched, (row, r) => (row, r.Counts, r.Error is null ? null : ErrorMessages.Describe(r.Error, _profile)))];
             }
 #pragma warning disable CA1031 // A failed refresh shows on every row and is retried on the next one.
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 var error = ErrorMessages.Describe(ex, _profile);
+                throttled = ServiceErrors.Classify(ex) == ServiceErrorKind.Throttled;
                 results = [.. _all.Select(row => (row, (EntityRuntimeCounts?)null, (string?)error))];
             }
 #pragma warning restore CA1031
@@ -459,6 +464,10 @@ public sealed partial class DashboardViewModel : ViewModelBase, IDisposable
                     row.Fail(error);
                 }
             }
+
+            // Refreshing at the usual pace would keep a busy namespace busy: skip ahead 30 s, then 1 min, up to 5.
+            _pausedUntil = throttled ? _time.GetUtcNow() + TimeSpan.FromSeconds(Math.Min(300, 30 * Math.Pow(2, _throttles))) : DateTimeOffset.MinValue;
+            _throttles = throttled ? _throttles + 1 : 0;
 
             LastRefreshed = _time.GetUtcNow();
             ApplyView();

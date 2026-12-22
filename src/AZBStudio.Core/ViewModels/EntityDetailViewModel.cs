@@ -351,7 +351,8 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
     private async Task RefreshStatsAsync(CancellationToken cancellationToken)
     {
         // A topic has no header stats, but its scheduled count goes on the Scheduled tab.
-        if (_entities is null || !(Row.HasCounts || Row.IsTopic) || Row.IsRemoved)
+        // An entity added by name has a key that can't count either.
+        if (_entities is null || Row.IsAddedByName || !(Row.HasCounts || Row.IsTopic) || Row.IsRemoved)
         {
             return;
         }
@@ -410,6 +411,17 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
             }
         }
 
+        if (settings.AddedByName == true)
+        {
+            Add("Settings", "Not known. This entity was added by name, because the key or account can't read its settings.");
+            if (settings is ReceivableSettings known)
+            {
+                Add("Requires session", $"{FormatValue(known.RequiresSession)} (as you entered it)");
+            }
+
+            return rows;
+        }
+
         Add("Status", settings.Status);
         if (settings is ReceivableSettings r)
         {
@@ -430,6 +442,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         if (settings is QueueSettings q)
         {
             Add("Max size", q.MaxSizeInMegabytes is { } mb ? $"{mb:N0} MB" : null);
+            Add("Max message size", q.MaxMessageSizeInKilobytes is { } kb ? $"{kb:N0} KB" : null);
             Add("Duplicate detection", q.RequiresDuplicateDetection);
             Add("Duplicate detection window", q.RequiresDuplicateDetection ? q.DuplicateDetectionHistoryTimeWindow : null);
             Add("Partitioned", q.EnablePartitioning);
@@ -438,6 +451,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
         if (settings is TopicSettings t)
         {
             Add("Max size", t.MaxSizeInMegabytes is { } mb ? $"{mb:N0} MB" : null);
+            Add("Max message size", t.MaxMessageSizeInKilobytes is { } kb ? $"{kb:N0} KB" : null);
             Add("Duplicate detection", t.RequiresDuplicateDetection);
             Add("Duplicate detection window", t.RequiresDuplicateDetection ? t.DuplicateDetectionHistoryTimeWindow : null);
             Add("Partitioned", t.EnablePartitioning);

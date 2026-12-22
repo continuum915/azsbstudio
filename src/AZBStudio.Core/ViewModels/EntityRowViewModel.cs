@@ -21,13 +21,16 @@ public sealed partial class EntityRowViewModel : SidebarRow
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Settings), nameof(FilterTag), nameof(HasFilterTag), nameof(ForwardTarget), nameof(HasForward),
+    [NotifyPropertyChangedFor(nameof(Settings), nameof(IsAddedByName), nameof(FilterTag), nameof(HasFilterTag), nameof(ForwardTarget), nameof(HasForward),
         nameof(IsRemoved), nameof(HoldsMessages), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
     public partial CachedEntity Entity { get; set; }
 
     public EntityPath Path => Entity.Path;
 
     public EntitySettings? Settings => Entity.Descriptor.Settings;
+
+    /// <summary>The user added it by name because the key can't list it, so its settings aren't known.</summary>
+    public bool IsAddedByName => Settings?.AddedByName == true;
 
     public string Name => Path.Name;
 

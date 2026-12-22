@@ -29,6 +29,9 @@ public interface IEntityCache
     /// <summary>Marks an entity removed after an in-app delete or a "not found" error.</summary>
     Task MarkRemovedAsync(Guid profileId, EntityPath path, DateTimeOffset removedAt, CancellationToken cancellationToken = default);
 
+    /// <summary>Deletes an entity's row outright, leaving no removed mark (one the user had added by name).</summary>
+    Task ForgetAsync(Guid profileId, EntityPath path, CancellationToken cancellationToken = default);
+
     /// <summary>Records that the user has seen these removed entities, so the next sync hides them.</summary>
     Task MarkSeenAsync(Guid profileId, IReadOnlyCollection<EntityPath> paths, CancellationToken cancellationToken = default);
 

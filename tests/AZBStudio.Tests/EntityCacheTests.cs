@@ -157,7 +157,7 @@ public sealed class EntityCacheTests : IDisposable
         manager.All.RemoveAll(e => e.Path == EntityPath.Queue("old"));
         manager.All.Add(E.Queue("new"));
         var reports = new List<IReadOnlyList<CachedEntity>>();
-        var outcome = await sync.SyncAsync(_profile, manager, new SyncProgress(reports), Ct);
+        var outcome = await sync.SyncAsync(_profile, manager, new SyncProgress(reports), cancellationToken: Ct);
 
         Assert.NotEmpty(reports);
         Assert.All(reports, r => Assert.Contains(r, e => e.Path == EntityPath.Queue("old") && !e.IsRemoved));

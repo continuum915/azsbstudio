@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using AZBStudio.Core.Diagnostics;
 using AZBStudio.Core.Entities;
 using AZBStudio.Core.Services;
 
 namespace AZBStudio.Core.Cache;
 
 /// <summary>Result of a background sync: the cache contents afterwards and what changed.</summary>
-public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, IReadOnlyList<string> FailedTopics, SyncStats Stats);
+public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, IReadOnlyList<string> FailedTopics, SyncStats Stats, Exception? TopicError = null);
 
 /// <summary>
 /// Result of refreshing one entity: the cache contents afterwards, what changed, and which paths the refresh
@@ -43,10 +44,12 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
     /// Receives the cached entities overlaid with everything listed so far (nothing is removed until the
     /// sync finishes), so the tree can fill in while subscriptions are still loading.
     /// </param>
+    /// <param name="includeTopics">False on the Basic tier, which has no topics to list.</param>
     public async Task<SyncOutcome> SyncAsync(
         Guid profileId,
         IEntityManager entities,
         IProgress<IReadOnlyList<CachedEntity>>? progress = null,
+        bool includeTopics = true,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entities);
@@ -64,7 +67,7 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
         try
         {
             var queues = Task.Run(() => run.ListQueuesAsync(), token);
-            var topics = Task.Run(() => run.ListTopicsAsync(), token);
+            var topics = includeTopics ? Task.Run(() => run.ListTopicsAsync(), token) : Task.CompletedTask;
             await Task.WhenAll(queues, topics).ConfigureAwait(false);
             listElapsed = clock.Elapsed;
             run.Report(force: true);
@@ -98,8 +101,8 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
             run.Requests,
             listElapsed,
             clock.Elapsed);
-        Trace.WriteLine($"Sync: {stats.Describe()}");
-        return new SyncOutcome(all, diff, run.FailedTopics, stats);
+        AppLog.Info($"Sync: {stats.Describe()}");
+        return new SyncOutcome(all, diff, run.FailedTopics, stats, run.TopicError);
     }
 
     /// <summary>
@@ -206,6 +209,9 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
 
         public List<string> FailedTopics { get; } = [];
 
+        /// <summary>Why the first of <see cref="FailedTopics"/> failed.</summary>
+        public Exception? TopicError { get; private set; }
+
         public int Requests => _requests;
 
         public async Task ListQueuesAsync()
@@ -270,7 +276,10 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
                 lock (_lock)
                 {
                     FailedTopics.Add(topic);
+                    TopicError ??= ex;
                 }
+
+                AppLog.Failure($"Listing the subscriptions of {topic} failed", ex);
             }
 #pragma warning restore CA1031
         }

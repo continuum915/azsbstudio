@@ -246,7 +246,17 @@
       <Border Classes="banner error" IsVisible="{Binding HasError}">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
           <TextBlock Text="{Binding ErrorText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="btn sm" Content="Retry" Command="{Binding RetryCommand}" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <Button Classes="btn sm" Content="Open log" Command="{Binding OpenLogCommand}" ToolTip.Tip="The full error, with Azure's tracking ID" />
+            <Button Classes="btn sm" Content="Retry" Command="{Binding RetryCommand}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Border Classes="banner warn" IsVisible="{Binding IsLimitedAccess}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding LimitedAccessText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="btn sm" Content="Add by name…" Command="{Binding AddEntityByNameCommand}"
+                  ToolTip.Tip="Add an existing queue, topic or subscription to the list" />
         </Grid>
       </Border>
       <Border Classes="banner emu" IsVisible="{Binding IsEmulatorConnected}">
@@ -267,17 +277,22 @@
     <!-- Status bar -->
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="12,4">
-      <StackPanel Orientation="Horizontal" Spacing="18">
+      <DockPanel>
+      <Button DockPanel.Dock="Right" Classes="btn ghost sm" Content="Open log" Command="{Binding OpenLogCommand}"
+              ToolTip.Tip="What the app and Azure said, for working out failures. It holds no keys or message bodies." />
+      <StackPanel Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse Width="8" Height="8" VerticalAlignment="Center" IsVisible="{Binding IsConnected}"
                    Fill="{Binding ActiveProfileDot, Converter={x:Static conv:BrushConverters.FromHex}}" />
           <TextBlock Text="{Binding StatusProfileText}" Classes="small" />
         </StackPanel>
+        <TextBlock Text="{Binding TierText}" Classes="muted small" IsVisible="{Binding TierText, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <TextBlock Text="{Binding StatusEntityText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusSyncText}" Classes="muted small" ToolTip.Tip="{Binding StatusSyncDetail}" />
         <TextBlock Text="{Binding StatusRefreshText}" Classes="muted small" />
         <TextBlock Text="{Binding StatusMessage}" Classes="small" Foreground="{DynamicResource Warn}" />
       </StackPanel>
+      </DockPanel>
     </Border>
 
     <Grid x:Name="MainGrid">
@@ -385,6 +400,8 @@
                           IsVisible="{Binding Browser.SelectedRow.HoldsMessages, FallbackValue=False}" />
                 <MenuItem Header="Delete…" Command="{Binding DeleteEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Take off the list" Command="{Binding ForgetEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsAddedByName, FallbackValue=False}" />
                 <MenuItem Header="Recreate" Command="{Binding RecreateCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <Separator IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />

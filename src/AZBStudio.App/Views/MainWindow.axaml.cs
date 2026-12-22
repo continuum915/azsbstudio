@@ -96,6 +96,7 @@ public partial class MainWindow : Window
 #pragma warning disable CA1031 // async void handler: never let a startup failure crash the window.
         catch (Exception ex)
         {
+            Core.Diagnostics.AppLog.Failure("Loading profiles failed", ex);
             vm.ErrorText = $"Could not load profiles: {ex.Message}";
         }
 #pragma warning restore CA1031
@@ -139,7 +140,7 @@ public partial class MainWindow : Window
 #pragma warning disable CA1031 // Closing anyway.
         catch (Exception ex)
         {
-            System.Diagnostics.Trace.WriteLine($"Stopping captures failed: {ex}");
+            Core.Diagnostics.AppLog.Failure("Stopping captures failed", ex);
         }
 #pragma warning restore CA1031
         _capturesClosed = true;

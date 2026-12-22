@@ -26,7 +26,7 @@ public sealed record ConnectionStringInfo(string? Endpoint, string? SharedAccess
             bool.TryParse(parts.GetValueOrDefault("UseDevelopmentEmulator"), out var emu) && emu);
     }
 
-    /// <summary>Returns a problem to show the user, or null when the string looks usable for a whole namespace.</summary>
+    /// <summary>Returns a problem to show the user, or null when the string looks usable.</summary>
     public string? Validate()
     {
         if (Host is null)
@@ -34,13 +34,6 @@ public sealed record ConnectionStringInfo(string? Endpoint, string? SharedAccess
             return "The connection string needs an Endpoint such as sb://contoso.servicebus.windows.net/.";
         }
 
-        if (!HasKey)
-        {
-            return "The connection string needs a SharedAccessKey or SharedAccessSignature.";
-        }
-
-        return EntityPath is not null
-            ? "This connection string is scoped to one entity (EntityPath). Use a namespace-level policy to browse the namespace."
-            : null;
+        return HasKey ? null : "The connection string needs a SharedAccessKey or SharedAccessSignature.";
     }
 }
