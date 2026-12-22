@@ -21,7 +21,7 @@
     <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20,16,20,12">
       <StackPanel Spacing="10">
         <TextBlock Classes="h1" Text="{Binding Title}" />
-        <StackPanel Orientation="Horizontal" Spacing="16">
+        <StackPanel Orientation="Horizontal" Spacing="16" IsVisible="{Binding ShowsModes}">
           <RadioButton GroupName="mode" Content="Move" IsChecked="{Binding IsMove}" ToolTip.Tip="Send a copy, then remove the original once the copy is accepted" />
           <RadioButton GroupName="mode" Content="Copy" IsChecked="{Binding IsCopy}" ToolTip.Tip="Send a copy and leave the original where it is" />
         </StackPanel>

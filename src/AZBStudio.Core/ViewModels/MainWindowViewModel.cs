@@ -92,7 +92,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowDetail), nameof(ShowEmptyState), nameof(SelectedTopicName))]
     [NotifyCanExecuteChangedFor(nameof(EditEntityCommand), nameof(DeleteEntityCommand), nameof(RefreshEntityCommand),
-        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
+        nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
     public partial EntityDetailViewModel? Detail { get; set; }
 
     public bool HasSelection => Detail is not null;
@@ -261,7 +261,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     [NotifyPropertyChangedFor(nameof(IsEmulatorConnected), nameof(IsReadOnlyConnected), nameof(IsConnected), nameof(StatusProfileText))]
     [NotifyCanExecuteChangedFor(nameof(RefreshCommand), nameof(ClearCacheCommand), nameof(NewEntityCommand), nameof(EditEntityCommand),
         nameof(DeleteEntityCommand), nameof(RecreateCommand), nameof(SaveToConfigCommand), nameof(ResetEmulatorCommand), nameof(OpenDashboardCommand), nameof(OpenCaptureCommand),
-        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand))]
+        nameof(RefreshEntityCommand), nameof(PeekMessagesCommand), nameof(OpenDeadLetterCommand), nameof(SendToCommand), nameof(PurgeMessagesCommand), nameof(CaptureEntityCommand), nameof(MoveDeadLettersCommand), nameof(MoveAllMessagesCommand), nameof(ImportMessagesCommand))]
     [NotifyPropertyChangedFor(nameof(CanModifyEntities))]
     public partial ConnectionProfile? ConnectedProfile { get; set; }
 
@@ -582,6 +582,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         }
 
         await CloseCapturesAsync().ConfigureAwait(true);
+        await CloseImportAsync().ConfigureAwait(true);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(true);
@@ -833,7 +834,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         IRelayCommand[] commands =
         [
             RefreshEntityCommand, EditEntityCommand, DeleteEntityCommand, PurgeMessagesCommand, RecreateCommand,
-            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand, ForgetEntityCommand,
+            PeekMessagesCommand, OpenDeadLetterCommand, SendToCommand, CaptureEntityCommand, MoveDeadLettersCommand, MoveAllMessagesCommand, ImportMessagesCommand, ForgetEntityCommand,
         ];
         foreach (var command in commands)
         {
@@ -962,6 +963,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _backgroundCts?.Dispose();
         _counts?.Dispose();
         await CloseCapturesAsync().ConfigureAwait(false);
+        await CloseImportAsync().ConfigureAwait(false);
         if (_connection is not null)
         {
             await _connection.DisposeAsync().ConfigureAwait(false);

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Routing;
@@ -62,6 +63,33 @@ public sealed record MoveContext(IReadOnlyList<MoveTarget> Targets)
     public bool SourceIsErrorQueue { get; init; }
 
     public static MoveContext Empty { get; } = new([]);
+
+    /// <summary>
+    /// Targets for importing <paramref name="file"/>: the entity it's imported from the menu of (a subscription's topic)
+    /// first, then the queue or topic with the name the messages came from, and that error queue's endpoint.
+    /// </summary>
+    public static MoveContext ForImport(RoutingGraph graph, MassTransitTopology topology, EntityPath opened, MessageFile file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        var context = From(graph, topology, opened, SubQueue.None);
+        var from = file.Source is { } source ? source.Topic ?? source.Name : null;
+        var role = file.Source is { Kind: EntityKind.Queue } queue ? EntityViewFilter.RoleOf(queue.Name) : QueueRole.Endpoint;
+        var endpoint = role == QueueRole.Endpoint ? null : from![..from!.LastIndexOf('_')];
+        bool Is(MoveTarget t, string? name) => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase);
+        return context with
+        {
+            Targets = [.. context.Targets.Select(t => t with
+            {
+                Suggestion = Is(t, opened.Topic ?? opened.Name) ? "the one you opened"
+                    : Is(t, endpoint) ? "the endpoint of the queue they came from"
+                    : Is(t, from) ? "same name as where they came from"
+                    : null,
+            })],
+            SourceRequiresSession = false,
+            SourceIsSideQueue = role != QueueRole.Endpoint,
+            SourceIsErrorQueue = role == QueueRole.Error,
+        };
+    }
 
     /// <summary>
     /// Every queue and topic in <paramref name="graph"/> as a target, with suggestions for messages from
@@ -144,7 +172,8 @@ public sealed record MoveContext(IReadOnlyList<MoveTarget> Targets)
 
 /// <summary>
 /// The "Move or copy" dialog: pick any queue or topic, choose move or copy, and see what will happen before it does.
-/// Moves are copy first, like resubmit. The dialog is the confirmation, so it names the source, target and profile.
+/// Moves are copy first, like resubmit. It also imports messages from a file, which is a copy whose source is the file.
+/// The dialog is the confirmation, so it names the source, target and profile.
 /// </summary>
 public sealed partial class MoveMessagesViewModel : ViewModelBase
 {
@@ -186,6 +215,29 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
         Target = context.Targets.FirstOrDefault(t => t.Suggestion is not null && t.CanSend && !IsSameAsSource(t));
     }
 
+    /// <summary>Imports <paramref name="file"/>, to <paramref name="opened"/> unless another target is picked.</summary>
+    public static MoveMessagesViewModel ForImport(
+        MessageFile file, EntityPath opened, MoveContext context, string profileName, IDialogService? dialogs = null, TimeProvider? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(context);
+        var dialog = new MoveMessagesViewModel(opened, SubQueue.None, file.Messages, file.Messages, context, profileName, dialogs, time)
+        {
+            File = file,
+            IsMove = false,
+        };
+        dialog.Target = context.Targets.FirstOrDefault(t => t.Path == dialog.SendTarget) ?? dialog.Target;
+        dialog.SetIds(dialog.DefaultNewIds);
+        return dialog;
+    }
+
+    /// <summary>The file being imported; null when moving or copying.</summary>
+    public MessageFile? File { get; private init; }
+
+    public bool IsImport => File is not null;
+
+    public bool ShowsModes => !IsImport;
+
     public EntityPath Source { get; }
 
     public SubQueue SubQueue { get; }
@@ -199,7 +251,7 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
 
     public string Where => SubQueue == SubQueue.DeadLetter ? $"the dead-letter queue of {Source}" : Source.ToString();
 
-    public string Title => $"Move or copy {Count} {Plural(Count, "message")}";
+    public string Title => IsImport ? $"Import {Count:N0} {Plural(Count, "message")}" : $"Move or copy {Count} {Plural(Count, "message")}";
 
     // ---- Target ----
 
@@ -289,9 +341,10 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
     /// <summary>
     /// New message IDs by default only when sending back to where the messages came from and that has duplicate
     /// detection: their IDs were seen there already. A different target has never seen them, so keeping them is
-    /// safe and makes a retried move harmless (the target drops the second copy).
+    /// safe and makes a retried move harmless (the target drops the second copy). An import gets new ones wherever there's
+    /// duplicate detection: a file is often replayed more than once, and the second run would vanish without an error.
     /// </summary>
-    public bool DefaultNewIds => Target is { DuplicateDetection: true } t && t.Path == SendTarget;
+    public bool DefaultNewIds => Target is { DuplicateDetection: true } t && (IsImport || t.Path == SendTarget);
 
     private void SetIds(bool value)
     {
@@ -319,7 +372,7 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
 
         var editor = new MessageEditorViewModel(Count, Target?.Name ?? "the target", ProfileName, NewMessageIds)
         {
-            CustomTitle = $"Edit {Count} {Plural(Count, "message")} before {(IsMove ? "moving" : "copying")}",
+            CustomTitle = $"Edit {Count} {Plural(Count, "message")} before {(IsImport ? "importing" : IsMove ? "moving" : "copying")}",
             CustomDescription = "These changes are applied to each copy. Blank fields keep each message's own value.",
             CustomConfirmLabel = "Apply",
         };
@@ -450,6 +503,11 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
                 notes.Add($"{Skipped} scheduled {Plural(Skipped, "message")} can't be moved and will be left where {(Skipped == 1 ? "it is" : "they are")}.");
             }
 
+            if (File is { } file)
+            {
+                AddFileNotes(notes, file);
+            }
+
             var deferred = IsMove ? ToSend.Count(m => !IsScanned(m)) : 0;
             if (deferred > 0)
             {
@@ -478,7 +536,7 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
             }
             else if (t.DuplicateDetection)
             {
-                notes.Add($"{t.Name} has duplicate detection on and the IDs are kept, so running this again won't deliver twice.");
+                notes.Add($"{t.Name} has duplicate detection on and the IDs are kept, so {(IsImport ? "any it has seen lately are dropped without an error" : "running this again won't deliver twice")}.");
             }
 
             if (t.ForwardsTo is { } forward)
@@ -490,18 +548,44 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
         }
     }
 
+    private void AddFileNotes(List<string> notes, MessageFile file)
+    {
+        if (file.Problems.Count > 0)
+        {
+            notes.Add($"{file.Problems.Count:N0} {Plural(file.Problems.Count, "message")} in the file can't be read and will be left out. {file.Problems[0]}");
+        }
+
+        if (file.IsOlderFormat)
+        {
+            notes.Add(file.IsCapture
+                ? "This capture was made by an older version, which didn't save reply-to, To or time to live."
+                : "This file has no format version, as in exports from older versions. Those didn't save reply-to, To, time to live or some property types (a long number may arrive as an int).");
+        }
+
+        var later = _chosen.Count(m => m.ScheduledEnqueueTime > _now);
+        if (later > 0)
+        {
+            notes.Add($"{later:N0} {(later == 1 ? "was" : "were")} scheduled for later. {(later == 1 ? "It's" : "They're")} sent now.");
+        }
+    }
+
     public bool HasProblems => Problems.Count > 0;
 
     public bool HasNotes => Notes.Count > 0;
 
     public bool CanConfirm => Problems.Count == 0;
 
-    public string ConfirmLabel => $"{(IsMove ? "Move" : "Copy")} {ToSend.Count}";
+    public string ConfirmLabel => $"{(IsImport ? "Import" : IsMove ? "Move" : "Copy")} {ToSend.Count:N0}";
 
     public string Summary
     {
         get
         {
+            if (File is { } file)
+            {
+                return DescribeImport(file);
+            }
+
             if (Target is not { } t)
             {
                 return $"Choose where to send {Count} {Plural(Count, "message")} from {Where} on {ProfileName}.";
@@ -513,6 +597,17 @@ public sealed partial class MoveMessagesViewModel : ViewModelBase
                 ? $"Moves {what} from {Where} to {t.KindName} {t.Name} on {ProfileName}. Each copy is sent before its original is removed."
                 : $"Copies {what} from {Where} to {t.KindName} {t.Name} on {ProfileName}. The originals stay where they are.";
         }
+    }
+
+    private string DescribeImport(MessageFile file)
+    {
+        var what = $"{Count:N0} {Plural(Count, "message")}";
+        var origin = file.Source is { } source
+            ? $" ({(file.IsCapture ? "captured" : "exported")} from {(file.SubQueue == SubQueue.DeadLetter ? "the dead-letter queue of " : string.Empty)}{source}{(file.SavedAt is { } at ? $" on {at.ToLocalTime():d MMM yyyy}" : string.Empty)})"
+            : string.Empty;
+        return Target is { } t
+            ? $"Sends {what} from {file.Name}{origin} to {t.KindName} {t.Name} on {ProfileName}. The file isn't changed."
+            : $"Choose where to send {what} from {file.Name}{origin} on {ProfileName}.";
     }
 
     public bool Saved { get; private set; }
