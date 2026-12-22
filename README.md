@@ -45,6 +45,8 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   dead-letter queue on the emulator. "Import…" on an entity (or its right-click menu) picks the file, and the same dialog
   as Move or copy picks the target, message IDs and property changes. Files keep everything the producer set, property
   types and exact bodies included.
+- Compare namespaces: pick two profiles, such as dev and prod, and see which queues, topics and subscriptions only one of
+  them has, and which settings and rule filters differ. "Compare namespaces…" is in the profile menu. It only reads.
 - MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised
