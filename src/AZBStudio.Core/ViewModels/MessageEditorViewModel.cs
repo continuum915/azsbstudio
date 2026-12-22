@@ -86,15 +86,22 @@ public sealed partial class MessageEditorViewModel : ViewModelBase
 
     public string ProfileName { get; }
 
-    public string Title => IsSingle
+    /// <summary>Replaces the title, description and button when the editor serves another action (move or copy).</summary>
+    public string? CustomTitle { get; init; }
+
+    public string? CustomDescription { get; init; }
+
+    public string? CustomConfirmLabel { get; init; }
+
+    public string Title => CustomTitle ?? (IsSingle
         ? $"Edit and resubmit message {_original!.SequenceNumber.ToString(CultureInfo.InvariantCulture)}"
-        : $"Edit and resubmit {Count} messages";
+        : $"Edit and resubmit {Count} messages");
 
-    public string Description => IsSingle
+    public string Description => CustomDescription ?? (IsSingle
         ? $"Sends the edited copy to {Target} on {ProfileName}, then removes the original from the dead-letter queue."
-        : $"Applies these changes to each copy, sends them to {Target} on {ProfileName}, then removes the originals from the dead-letter queue. Blank fields keep each message's own value.";
+        : $"Applies these changes to each copy, sends them to {Target} on {ProfileName}, then removes the originals from the dead-letter queue. Blank fields keep each message's own value.");
 
-    public string ConfirmLabel => IsSingle ? "Resubmit" : $"Resubmit {Count}";
+    public string ConfirmLabel => CustomConfirmLabel ?? (IsSingle ? "Resubmit" : $"Resubmit {Count}");
 
     public bool IsBodyEditable { get; }
 

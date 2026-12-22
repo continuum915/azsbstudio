@@ -319,6 +319,27 @@ so later changes can tell what they would be undoing.
   still wanted; if any are there (typically released moments ago by an earlier scan and not handed out again yet), it
   keeps waiting, up to about a minute more. Seen as an intermittent "found 0" in the dead-letter emulator test when a
   delete followed a resubmit straight away.
+- **One "Move or copy" dialog** on the Messages and Dead-letter tabs and in the detail pane, for the checked messages
+  or the selected one. It lists every queue and topic (subscriptions can't be sent to), with suggestions first: an
+  error or skipped queue's endpoint, a subscription's topic and the endpoint it delivers to, and for dead letters the
+  entity they came from. Each target shows what matters: sessions, duplicate detection, partitioning, forwarding,
+  status and MassTransit role. The dialog is the confirmation; a move of more than 100 on Azure also needs the source
+  name typed, like purge.
+- **Move is the default from dead-letter, `_error` and `_skipped` queues, copy everywhere else.** Dropping MassTransit
+  fault headers is on by default from an `_error` queue and offered whenever the messages carry them.
+- **Moving out of active queues is allowed now**, which is what makes `_error` queues workable. The scan adds a
+  delivery to unchosen messages ahead of the chosen ones, so the dialog counts them from the loaded list and refuses
+  the move if any would reach the queue's max delivery count. Outside `_error` and `_skipped` queues it warns that a
+  running consumer may hold messages, which are then reported as not found.
+- **Message IDs:** new IDs by default only when the target is where the messages came from and it has duplicate
+  detection. A different target has never seen the IDs, so keeping them is safe, and with duplicate detection there
+  it makes a repeated move harmless. Changing the box by hand sticks when another target is picked.
+- **Refused up front:** a disabled or send-disabled target, a move into the queue the messages are already in, a
+  session target when some messages have no session ID (Edit properties can set one), and moving out of a
+  session-enabled active queue (copy works; its dead letters move fine). Scheduled and deferred messages are left
+  out of a move with a note; a copy includes them.
+- **After a run** the status line says how many arrived and why the rest didn't, and the messages left behind (or in
+  both places) stay checked with a tag giving the reason.
 
 ## Sessions
 

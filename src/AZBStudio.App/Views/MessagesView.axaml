@@ -30,6 +30,8 @@
                 ToolTip.Tip="Send every dead letter back, not only the ones loaded here" />
         <Button Classes="btn" Content="{Binding ResendLabel}" Command="{Binding ResendCommand}"
                 ToolTip.Tip="Send a copy of the checked messages (or the selected one) again, leaving the originals where they are" />
+        <Button Classes="btn" Content="{Binding MoveLabel}" Command="{Binding MoveOrCopyCommand}" IsVisible="{Binding CanMoveAnywhere}"
+                ToolTip.Tip="Move or copy the checked messages (or the selected one) to any queue or topic. Moves send the copy before removing the original." />
         <Button Classes="btn" Content="{Binding ExportLabel}" Command="{Binding ExportCommand}"
                 ToolTip.Tip="Save the checked messages, or every message the filter shows, as a JSON file" />
         <Button Classes="btn danger" Content="{Binding DeleteLabel}" Command="{Binding DeleteCheckedCommand}" IsVisible="{Binding IsDeadLetter}"
@@ -96,6 +98,7 @@
                     <Border Classes="tag err" IsVisible="{Binding HasDeadLetterReason}"><TextBlock Text="{Binding DeadLetterReason}" /></Border>
                     <Border Classes="tag warn" IsVisible="{Binding IsLocked}"><TextBlock Text="locked" /></Border>
                     <Border Classes="tag no" IsVisible="{Binding IsScheduled}" ToolTip.Tip="Waiting for its scheduled time; it's on the Scheduled tab too"><TextBlock Text="{Binding ScheduledTag}" /></Border>
+                    <Border Classes="tag warn" IsVisible="{Binding HasTransferNote}" ToolTip.Tip="{Binding TransferNote}"><TextBlock Text="{Binding TransferNote}" MaxWidth="320" TextTrimming="CharacterEllipsis" /></Border>
                   </StackPanel>
                   <TextBlock Classes="muted small" Text="{Binding BodyPreview}" TextTrimming="CharacterEllipsis" />
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsLocked}" Margin="0,4,0,0">
@@ -140,6 +143,8 @@
                     ToolTip.Tip="Open Routing &amp; send with this message loaded, change it, and send it. MassTransit messages open in MassTransit mode." />
             <Button Classes="btn sm" Content="Resend…" Command="{Binding ResendCommand}"
                     ToolTip.Tip="Send a copy of this message as it is" IsVisible="{Binding NothingChecked}" />
+            <Button Classes="btn sm" Content="Move or copy…" Command="{Binding MoveOrCopyCommand}"
+                    ToolTip.Tip="Move or copy this message to any queue or topic" IsVisible="{Binding NothingChecked}" />
           </WrapPanel>
           <TextBlock Classes="section" Text="Properties" />
           <ItemsControl ItemsSource="{Binding SelectedProperties}">
