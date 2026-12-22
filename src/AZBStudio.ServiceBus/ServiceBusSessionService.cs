@@ -102,7 +102,7 @@ internal sealed class ServiceBusSessionService(ServiceBusClient client) : ISessi
         return new SessionPurgeResult(deleted, inUse);
     }
 
-    private async Task<ServiceBusSessionReceiver> AcceptAsync(EntityPath path, string sessionId, ServiceBusReceiveMode mode, CancellationToken cancellationToken)
+    internal async Task<ServiceBusSessionReceiver> AcceptAsync(EntityPath path, string sessionId, ServiceBusReceiveMode mode, CancellationToken cancellationToken)
     {
         var options = new ServiceBusSessionReceiverOptions { ReceiveMode = mode };
         try

@@ -12,11 +12,13 @@ namespace AZBStudio.ServiceBus;
 /// Messaging over one long-lived <see cref="ServiceBusClient"/> per profile.
 /// Senders and receivers are created per operation and disposed.
 /// </summary>
-public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessageService
+public sealed partial class ServiceBusMessageService(ServiceBusClient client) : IMessageService
 {
     private readonly ConcurrentDictionary<string, (ReceiverLease Lease, ServiceBusReceivedMessage Message)> _locked = new(StringComparer.Ordinal);
 
-    public ISessionService Sessions { get; } = new ServiceBusSessionService(client);
+    private readonly ServiceBusSessionService _sessions = new(client);
+
+    public ISessionService Sessions => _sessions;
 
     public async Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(
         EntityPath path,
@@ -307,9 +309,27 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             return [];
         }
 
+        var missing = new List<long>();
         var receiver = CreateReceiver(path, subQueue, SdkReceiveMode.PeekLock);
         await using (receiver.ConfigureAwait(false))
         {
+            // The scan below never sees deferred messages, so those go first, by sequence number.
+            foreach (var chunk in (await FindDeferredAsync(receiver, wanted, cancellationToken).ConfigureAwait(false)).Chunk(TransferRunner<long>.BatchSize))
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return [.. wanted, .. missing];
+                }
+
+                var (deferred, _) = await ReceiveDeferredAsync(receiver, chunk).ConfigureAwait(false);
+                wanted.ExceptWith(chunk);
+                missing.AddRange(chunk.Except(deferred.Select(m => m.SequenceNumber)));
+                if (deferred.Count > 0 && !await act(receiver, deferred).ConfigureAwait(false))
+                {
+                    return [.. wanted, .. missing];
+                }
+            }
+
             var held = new List<ServiceBusReceivedMessage>();
             var seen = new HashSet<long>();
             var extraWaits = 0;
@@ -368,7 +388,7 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
                 await AbandonAllAsync(receiver, held).ConfigureAwait(false);
             }
 
-            return wanted;
+            return [.. wanted, .. missing];
         }
     }
 

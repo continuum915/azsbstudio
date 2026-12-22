@@ -36,7 +36,7 @@ public sealed class SearchableMessage(ServiceBusMessageView message, EnvelopeInf
 /// <item><c>field:value</c> contains, <c>field=value</c> equals, <c>field!=value</c>, and <c>&gt; &gt;= &lt; &lt;=</c>
 /// (numbers and dates compare as such).</item>
 /// <item>Fields: subject, id, correlation, session, contenttype, reason, description, type (MassTransit), body,
-/// seq, deliveries, enqueued. Any other name is an application property; <c>name:</c> means it's present.</item>
+/// seq, deliveries, enqueued, state (active, deferred, scheduled). Any other name is an application property; <c>name:</c> means it's present.</item>
 /// <item><c>-term</c> negates.</item>
 /// </list>
 /// </summary>
@@ -125,6 +125,8 @@ public sealed class MessageFilter
                     return Compare(m.DeliveryCount.ToString(CultureInfo.InvariantCulture));
                 case "enqueued":
                     return Compare(m.EnqueuedTime.ToString("O", CultureInfo.InvariantCulture));
+                case "state":
+                    return Compare(m.State.ToString());
                 case "type" or "messagetype":
                     return TypeMatches(s.Envelope);
             }

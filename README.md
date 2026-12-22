@@ -25,6 +25,8 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 - Sessions: queues and subscriptions that require sessions list their session IDs, show one session's messages, lock a
   session to receive and settle from it, read, change or clear its stored state, and purge one session or all of them.
   Looking never locks a session.
+- Deferred messages: find every message a consumer has deferred, then return it to the queue, dead-letter it or complete
+  it, in session-enabled entities too. Move, resubmit and delete work on them as well.
 - Live counts: a dashboard of active, dead-letter, scheduled and transfer dead-letter counts for every queue and
   subscription (and scheduled counts for topics on Azure), refreshed on a timer, with change since the last refresh, a
   sparkline and spikes highlighted. A scheduled count opens that entity's scheduled messages.

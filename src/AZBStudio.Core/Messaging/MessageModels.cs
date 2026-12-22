@@ -82,3 +82,15 @@ public enum SettleAction
     DeadLetter,
     Defer,
 }
+
+/// <summary>What to do with a deferred message.</summary>
+public enum DeferredAction
+{
+    /// <summary>Delete it.</summary>
+    Complete,
+
+    DeadLetter,
+
+    /// <summary>Send a copy that consumers will receive, then delete the deferred original.</summary>
+    ReturnToQueue,
+}

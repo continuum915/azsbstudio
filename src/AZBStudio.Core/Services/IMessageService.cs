@@ -50,7 +50,8 @@ public interface IMessageService : IAsyncDisposable
     /// once the broker accepts them are the originals completed, so a failure part-way can leave a message in both
     /// places but never loses one. The messages are found with a locking scan that stops once all are found; on an
     /// active queue the messages it passes over get one more delivery. <paramref name="progress"/> reports the
-    /// running count moved. A stop part-way doesn't throw: the result says so.
+    /// running count moved. A stop part-way doesn't throw: the result says so. Deferred messages, which the scan never
+    /// sees, are fetched by sequence number instead (not in session-enabled entities: see <see cref="SettleDeferredAsync"/>).
     /// </summary>
     Task<TransferResult> MoveAsync(
         EntityPath source,
@@ -73,7 +74,23 @@ public interface IMessageService : IAsyncDisposable
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Deletes the given messages from a sub-queue. Returns how many were found and deleted.</summary>
+    /// <summary>
+    /// Settles deferred messages of a queue or subscription. They are received by sequence number, which is the only
+    /// way to reach them, and through their session when <paramref name="requiresSession"/>. Returning to the queue
+    /// sends a copy to the queue (or the subscription's topic) before completing the original, with
+    /// <paramref name="options"/> applied. Messages that are gone, no longer deferred or in a session another consumer
+    /// holds are reported and the rest still go. A stop part-way doesn't throw: the result says so.
+    /// </summary>
+    Task<TransferResult> SettleDeferredAsync(
+        EntityPath path,
+        IReadOnlyList<ServiceBusMessageView> messages,
+        DeferredAction action,
+        bool requiresSession,
+        TransferOptions options,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes the given messages from a sub-queue, deferred ones included. Returns how many were found and deleted.</summary>
     Task<int> DeleteAsync(
         EntityPath path,
         SubQueue subQueue,
@@ -81,7 +98,10 @@ public interface IMessageService : IAsyncDisposable
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Empties an entity or one of its sub-queues. Reports the running count deleted.</summary>
+    /// <summary>
+    /// Empties an entity or one of its sub-queues. Reports the running count deleted. Deferred and scheduled messages
+    /// stay, because receiving never returns them.
+    /// </summary>
     Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default);
 
     /// <summary>

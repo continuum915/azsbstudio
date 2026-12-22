@@ -367,8 +367,8 @@ so later changes can tell what they would be undoing.
   it makes a repeated move harmless. Changing the box by hand sticks when another target is picked.
 - **Refused up front:** a disabled or send-disabled target, a move into the queue the messages are already in, a
   session target when some messages have no session ID (Edit properties can set one), and moving out of a
-  session-enabled active queue (copy works; its dead letters move fine). Scheduled and deferred messages are left
-  out of a move with a note; a copy includes them.
+  session-enabled active queue (copy works; its dead letters move fine). Scheduled messages are left out of a move
+  with a note; a copy includes them. Deferred messages move (see "Deferred messages").
 - **After a run** the status line says how many arrived and why the rest didn't, and the messages left behind (or in
   both places) stay checked with a tag giving the reason.
 - **"Move all…"** reads the whole sub-queue first (up to 5,000, like Resubmit all) and opens the same dialog with
@@ -394,3 +394,23 @@ so later changes can tell what they would be undoing.
   cleared but not edited.
 - **Purge goes session by session**, eight at a time, skipping (and counting) sessions other consumers hold. State is kept.
 - **Dead-letter queues have no sessions**, so they keep the ordinary tools; a resubmitted message keeps its session ID.
+
+## Deferred messages
+
+- **One step, not lock then settle.** Service Bus only hands out a deferred message by its sequence number, which peek
+  shows. Peek already shows everything about it, so the bar over the list goes straight to the result: Return to queue,
+  Dead-letter or Complete. Each fetches the chosen messages by sequence number and settles them in batches of 100.
+- **Return to queue is a copy, then a complete**, like a move, because Service Bus can't undo a deferral: abandoning
+  leaves the message deferred. A subscription's messages go back through its topic, so every matching subscription gets
+  one. Copies get new message IDs when the target has duplicate detection, or it would drop them.
+- **Confirmations warn that a waiting consumer won't find the message**, since sagas and similar consumers keep the
+  sequence number for later. Complete on Azure needs the entity name typed, like deleting dead letters.
+- **"Find deferred" keeps only deferred messages**, so it isn't held to the 5,000 messages "Search all" reads. A
+  `state:` search field finds them among what's loaded.
+- **Move, resubmit and delete reach deferred messages too.** The locking scan never sees them, so they used to be
+  waited for and then reported as gone. The service now peeks the wanted sequence numbers first and fetches the deferred
+  ones directly, which also means nothing else gets an extra delivery.
+- **Sessions:** a session's deferred messages need that session's lock, taken for each session in turn. Sessions other
+  consumers hold are reported and the rest carry on; a lock this app holds on one of them is released first.
+- **Purge leaves deferred messages**, because receive-and-delete never returns them and a consumer may still want them.
+  The confirmation and the result say so.

@@ -439,6 +439,38 @@ internal sealed class FakeMessageService : IMessageService
         return Task.FromResult(new TransferResult(messages.Count, []));
     }
 
+    /// <summary>Every deferred settle: what, how, whether through sessions, and with what options.</summary>
+    public List<(EntityPath Path, IReadOnlyList<long> Sequences, DeferredAction Action, bool RequiresSession, TransferOptions Options)> DeferredSettles { get; } = [];
+
+    public Task<TransferResult> SettleDeferredAsync(EntityPath path, IReadOnlyList<ServiceBusMessageView> messages, DeferredAction action, bool requiresSession, TransferOptions options, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    {
+        DeferredSettles.Add((path, [.. messages.Select(m => m.SequenceNumber)], action, requiresSession, options));
+        if (TransferError is { } error)
+        {
+            return Task.FromResult(new TransferResult(0, [new TransferFailure(messages[0].SequenceNumber, TransferProblem.SendFailed, error)], error));
+        }
+
+        var done = 0;
+        var failures = new List<TransferFailure>();
+        foreach (var m in messages)
+        {
+            if (requiresSession && (SessionFake.InUse.Contains(m.SessionId!) || SessionFake.Locked.Contains(m.SessionId!)))
+            {
+                failures.Add(new TransferFailure(m.SequenceNumber, TransferProblem.SendFailed, SessionException.InUse(m.SessionId!).Message));
+            }
+            else if (Queue(path).RemoveAll(q => q.SequenceNumber == m.SequenceNumber && q.State == MessageState.Deferred) == 0)
+            {
+                failures.Add(new TransferFailure(m.SequenceNumber, TransferProblem.NotFound, "Gone"));
+            }
+            else
+            {
+                done++;
+            }
+        }
+
+        return Task.FromResult(new TransferResult(done, failures));
+    }
+
     public Task<int> DeleteAsync(EntityPath path, SubQueue subQueue, IReadOnlyList<long> sequenceNumbers, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
         var n = Queue(path, subQueue).RemoveAll(m => sequenceNumbers.Contains(m.SequenceNumber));
@@ -448,9 +480,7 @@ internal sealed class FakeMessageService : IMessageService
 
     public Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default)
     {
-        var list = Queue(path, subQueue);
-        long n = list.Count;
-        list.Clear();
+        long n = Queue(path, subQueue).RemoveAll(m => m.State != MessageState.Deferred);
         return Task.FromResult(n);
     }
 

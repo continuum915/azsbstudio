@@ -66,6 +66,9 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
         ? "scheduled " + at.ToLocalTime().ToString(at.ToLocalTime().Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
         : string.Empty;
 
+    /// <summary>Set aside by a consumer: only receiving it by sequence number gets it.</summary>
+    public bool IsDeferred => Message.State == MessageState.Deferred;
+
     public string? SessionId => Message.SessionId;
 
     public bool HasSession => !string.IsNullOrEmpty(Message.SessionId);
@@ -228,8 +231,10 @@ public sealed partial class MessagesViewModel : ViewModelBase
     public int LoadedCount => _all.Count;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(SelectedBody), nameof(SelectedProperties), nameof(IsSelectedMassTransit), nameof(SelectedMassTransit), nameof(BodyTitle), nameof(EnvelopeToggleText))]
-    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand), nameof(EditAndSendCommand), nameof(EditAndResubmitCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand))]
+    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(SelectedBody), nameof(SelectedProperties), nameof(IsSelectedMassTransit), nameof(SelectedMassTransit), nameof(BodyTitle), nameof(EnvelopeToggleText),
+        nameof(CompleteDeferredLabel), nameof(DeadLetterDeferredLabel), nameof(ReturnDeferredLabel))]
+    [NotifyCanExecuteChangedFor(nameof(UseAsTemplateCommand), nameof(EditAndSendCommand), nameof(EditAndResubmitCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand),
+        nameof(CompleteDeferredCommand), nameof(DeadLetterDeferredCommand), nameof(ReturnDeferredCommand))]
     public partial MessageRowViewModel? SelectedMessage { get; set; }
 
     public bool HasSelection => SelectedMessage is not null;
@@ -312,7 +317,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand),
         nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand), nameof(MoveAllCommand), nameof(SearchAllCommand),
-        nameof(ExportCommand))]
+        nameof(ExportCommand), nameof(FindDeferredCommand), nameof(CompleteDeferredCommand), nameof(DeadLetterDeferredCommand), nameof(ReturnDeferredCommand))]
     public partial bool IsBusy { get; set; }
 
     /// <summary>A long operation (search all, resubmit all, delete, purge) is running and can be stopped.</summary>
@@ -428,7 +433,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public const string FilterHelp =
         "Words match anywhere. field:text contains, field=value equals, != > >= < <= compare (numbers and dates too), -term excludes. "
-        + "Fields: subject, id, correlation, session, contenttype, reason, description, type, body, seq, deliveries, enqueued. "
+        + "Fields: subject, id, correlation, session, contenttype, reason, description, type, body, seq, deliveries, enqueued, state (active, deferred, scheduled). "
         + "Any other name is an application property; name: means it's present. Quote phrases: \"out of stock\".";
 
     partial void OnFilterTextChanged(string value)
@@ -1018,7 +1023,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
             : " Sessions another consumer holds are skipped, and session state is kept.";
         if (!await ConfirmAsync(
                 IsDeadLetter ? $"Purge dead letters of {Path.Name}?" : session is not null ? $"Purge session {session}?" : $"Purge {Path.Name}?",
-                $"Deletes {about} in {where} on {ProfileName}.{sessionNote} This can't be undone. You can stop part-way; what's already deleted stays deleted.",
+                $"Deletes {about} in {where} on {ProfileName}.{sessionNote} Deferred messages stay. This can't be undone. You can stop part-way; what's already deleted stays deleted.",
                 "Purge",
                 typed).ConfigureAwait(true))
         {
@@ -1051,15 +1056,19 @@ public sealed partial class MessagesViewModel : ViewModelBase
                     Status = $"Purged {result.Deleted:N0} {Plural(result.Deleted, "message")} from {where}."
                         + (result.SessionsInUse == 0 ? string.Empty
                             : session is not null ? " Another consumer holds this session, so it was left alone."
-                            : $" {result.SessionsInUse:N0} {Plural(result.SessionsInUse, "session")} held by other consumers {(result.SessionsInUse == 1 ? "was" : "were")} skipped.");
+                            : $" {result.SessionsInUse:N0} {Plural(result.SessionsInUse, "session")} held by other consumers {(result.SessionsInUse == 1 ? "was" : "were")} skipped.")
+                        + DeferredLeftNote;
                     StatusIsError = result.SessionsInUse > 0;
                 }
                 else
                 {
                     var total = await _messages!.PurgeAsync(Path, SubQueue, progress, token).ConfigureAwait(true);
                     finished = true;
-                    Replace([]);
-                    Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.";
+                    var left = await PeekManyAsync(null, BatchSize, token).ConfigureAwait(true);
+                    Replace(left.Messages);
+                    HasMore = left.Full;
+                    _nextPeek = left.Next;
+                    Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.{DeferredLeftNote}";
                 }
             }
             catch (OperationCanceledException)
@@ -1403,6 +1412,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnPropertyChanged(nameof(LoadedCount));
         OnPropertyChanged(nameof(LoadedText));
         OnPropertyChanged(nameof(ExportLabel));
+        OnDeferredChanged();
         ResubmitAllCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
     }
@@ -1425,6 +1435,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         OnPropertyChanged(nameof(MoveLabel));
         OnPropertyChanged(nameof(ExportLabel));
         OnPropertyChanged(nameof(EditResubmitLabel));
+        OnDeferredChanged();
         ResubmitCommand.NotifyCanExecuteChanged();
         DeleteCheckedCommand.NotifyCanExecuteChanged();
         EditAndResubmitCommand.NotifyCanExecuteChanged();

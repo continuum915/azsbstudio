@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.DeferredBar"
+             x:DataType="vm:MessagesViewModel">
+  <!-- Shown over the message list while it holds deferred messages. -->
+  <Border Classes="card" Padding="14,10">
+    <StackPanel Spacing="8">
+      <TextBlock Classes="small" Text="{Binding DeferredText}" TextWrapping="Wrap" />
+      <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding CanSettleDeferredHere}">
+        <Button Classes="btn sm" Content="{Binding ReturnDeferredLabel}" Command="{Binding ReturnDeferredCommand}"
+                ToolTip.Tip="Send a copy that consumers receive as usual, then remove the deferred original" />
+        <Button Classes="btn sm" Content="{Binding DeadLetterDeferredLabel}" Command="{Binding DeadLetterDeferredCommand}"
+                ToolTip.Tip="Move the chosen deferred messages to the dead-letter queue" />
+        <Button Classes="btn sm danger" Content="{Binding CompleteDeferredLabel}" Command="{Binding CompleteDeferredCommand}"
+                ToolTip.Tip="Delete the chosen deferred messages" />
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</UserControl>
