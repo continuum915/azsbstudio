@@ -17,6 +17,9 @@ public interface ICaptureStore
 
     Task<ICaptureWriter> CreateAsync(CaptureInfo info, CancellationToken cancellationToken = default);
 
+    /// <summary>Records that a leftover subscription is gone, so it isn't looked for again.</summary>
+    Task MarkSubscriptionRemovedAsync(CaptureInfo info, CancellationToken cancellationToken = default);
+
     Task DeleteAsync(CaptureInfo info, CancellationToken cancellationToken = default);
 
     Task DeleteProfileAsync(Guid profileId, CancellationToken cancellationToken = default);
@@ -28,6 +31,11 @@ public interface ICaptureWriter : IAsyncDisposable
     Task AppendAsync(IReadOnlyList<ServiceBusMessageView> messages, long missed, CancellationToken cancellationToken = default);
 
     Task NoteAsync(CaptureNote note, CancellationToken cancellationToken = default);
+
+    /// <summary>Records the temporary subscription's name before it's added, so a later run can remove it after a crash.</summary>
+    Task SubscriptionAsync(string name, CancellationToken cancellationToken = default);
+
+    Task SubscriptionRemovedAsync(CancellationToken cancellationToken = default);
 
     Task StopAsync(DateTimeOffset at, long missed, CancellationToken cancellationToken = default);
 }
@@ -109,6 +117,15 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
         return writer;
     }
 
+    public async Task MarkSubscriptionRemovedAsync(CaptureInfo info, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+
+        // Starts on a new line: a crash can leave the last one unfinished.
+        var line = "\n" + JsonSerializer.Serialize(new Line { SubscriptionRemoved = true }, Options) + "\n";
+        await File.AppendAllTextAsync(FileFor(info), line, cancellationToken).ConfigureAwait(false);
+    }
+
     public Task DeleteAsync(CaptureInfo info, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(info);
@@ -143,6 +160,7 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
         long missed = 0;
         DateTimeOffset? stopped = null;
         var notes = new List<CaptureNote>();
+        string? subscription = null;
         foreach (var line in ReadLines(file))
         {
             if (line.StartsWith(MessagePrefix, StringComparison.Ordinal))
@@ -160,13 +178,31 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
             info ??= entry.Capture?.ToInfo(profileId);
             missed = entry.Missed ?? missed;
             stopped = entry.StoppedAt ?? stopped;
+            subscription = entry.SubscriptionRemoved == true ? null : entry.Subscription ?? subscription;
             if (entry.Note is { } note)
             {
                 notes.Add(note);
             }
         }
 
-        return info is null ? null : new CaptureSummary(info, count, missed, stopped, notes);
+        return info is null ? null : new CaptureSummary(info, count, missed, stopped, notes)
+        {
+            LeftoverSubscription = subscription is null || IsBeingWritten(file) ? null : EntityPath.SubscriptionPath(info.Path.Name, subscription),
+        };
+    }
+
+    /// <summary>True while another running copy of the app is recording to this file.</summary>
+    private static bool IsBeingWritten(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>Reads while a capture may still be writing.</summary>
@@ -201,6 +237,12 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
 
         public Task NoteAsync(CaptureNote note, CancellationToken cancellationToken = default) =>
             WriteAsync([new Line { Note = note }], cancellationToken);
+
+        public Task SubscriptionAsync(string name, CancellationToken cancellationToken = default) =>
+            WriteAsync([new Line { Subscription = name }], cancellationToken);
+
+        public Task SubscriptionRemovedAsync(CancellationToken cancellationToken = default) =>
+            WriteAsync([new Line { SubscriptionRemoved = true }], cancellationToken);
 
         public Task StopAsync(DateTimeOffset at, long missed, CancellationToken cancellationToken = default) =>
             WriteAsync([new Line { StoppedAt = at, Missed = missed }], cancellationToken);
@@ -244,6 +286,10 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
         public long? Missed { get; init; }
 
         public DateTimeOffset? StoppedAt { get; init; }
+
+        public string? Subscription { get; init; }
+
+        public bool? SubscriptionRemoved { get; init; }
     }
 
     private sealed record SavedInfo(Guid Id, bool Topic, string Name, string? Filter, DateTimeOffset StartedAt)

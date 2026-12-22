@@ -277,8 +277,10 @@ so later changes can tell what they would be undoing.
   message, so other subscriptions aren't affected. It needs Manage permission, so it's off on read-only profiles. Its
   messages do count towards the topic's size until they're read, which is why they're read straight away.
 - **The subscription can't outlive the capture for long.** Stopping, switching profile and closing the window all
-  delete it. If the app can't, Service Bus does after 10 minutes idle (peeks and receives count as use, even empty
-  ones), and its messages expire after an hour. It's never written to the emulator's Config.json.
+  delete it. If the app is killed, Azure deletes it after 10 minutes idle (peeks and receives count as use, even empty
+  ones), and its messages expire after an hour. The emulator ignores the idle setting (found in live testing), so the
+  capture file also names the subscription and the app removes a leftover the next time it connects, unless another
+  running copy of the app is still recording to that file. It's never written to the emulator's Config.json.
 - **Saved, then completed.** A crash part-way repeats a message rather than losing it. Stop lets the current receive
   finish, then peeks what's left before deleting the subscription. (A receive isn't enough: the emulator can pause for
   seconds and return nothing while messages wait.)

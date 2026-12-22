@@ -33,7 +33,7 @@ public sealed class CaptureSession : IAsyncDisposable
 {
     /// <summary>
     /// The temporary subscription deletes itself after this long without a read, in case the app can't
-    /// (Service Bus allows 5 minutes or more).
+    /// (Service Bus allows 5 minutes or more). The emulator ignores this, so leftovers are also removed on connect.
     /// </summary>
     public static readonly TimeSpan IdleDelete = TimeSpan.FromMinutes(10);
 
@@ -168,6 +168,7 @@ public sealed class CaptureSession : IAsyncDisposable
         var subscription = EntityPath.SubscriptionPath(Info.Path.Name, CaptureSubscription.NewName());
         var seen = new HashSet<long>();
         var created = false;
+        await SaveAsync(w => w.SubscriptionAsync(subscription.Name)).ConfigureAwait(true);
         try
         {
             await CreateSubscriptionAsync(subscription, _stop.Token).ConfigureAwait(true);
@@ -314,11 +315,13 @@ public sealed class CaptureSession : IAsyncDisposable
             {
                 await _entities.DeleteAsync(subscription, timeout.Token).ConfigureAwait(true);
             }
+
+            await SaveAsync(w => w.SubscriptionRemovedAsync()).ConfigureAwait(true);
         }
 #pragma warning disable CA1031 // Service Bus removes it itself once idle.
         catch (Exception) when (created)
         {
-            await NoteAsync($"Couldn't remove the temporary subscription {subscription.Name}. Service Bus deletes it after {IdleDelete.TotalMinutes:0} minutes without use.").ConfigureAwait(true);
+            await NoteAsync($"Couldn't remove the temporary subscription {subscription.Name}. AZBStudio tries again the next time it connects, and Azure deletes it after {IdleDelete.TotalMinutes:0} minutes without use.").ConfigureAwait(true);
         }
         catch (Exception)
         {

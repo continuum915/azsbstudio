@@ -37,7 +37,11 @@ public sealed record CaptureInfo
 public sealed record CaptureNote(DateTimeOffset At, string Text);
 
 /// <summary>A saved capture without its messages, for the list.</summary>
-public sealed record CaptureSummary(CaptureInfo Info, int Count, long Missed, DateTimeOffset? StoppedAt, IReadOnlyList<CaptureNote> Notes);
+public sealed record CaptureSummary(CaptureInfo Info, int Count, long Missed, DateTimeOffset? StoppedAt, IReadOnlyList<CaptureNote> Notes)
+{
+    /// <summary>A temporary subscription this capture never got to remove, because the app was killed or offline.</summary>
+    public EntityPath? LeftoverSubscription { get; init; }
+}
 
 public static class CaptureSubscription
 {

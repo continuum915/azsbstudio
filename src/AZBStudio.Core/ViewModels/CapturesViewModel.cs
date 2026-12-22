@@ -47,10 +47,13 @@ public sealed partial class CapturesViewModel(
     {
         try
         {
-            foreach (var saved in await store.ListAsync(profile.Id, cancellationToken).ConfigureAwait(true))
+            var found = await store.ListAsync(profile.Id, cancellationToken).ConfigureAwait(true);
+            foreach (var saved in found)
             {
                 Items.Add(new CaptureItemViewModel(saved));
             }
+
+            _ = RemoveLeftoversAsync([.. found.Where(s => s.LeftoverSubscription is not null)]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -60,6 +63,35 @@ public sealed partial class CapturesViewModel(
         Selected ??= Items.FirstOrDefault();
         OnItemsChanged();
         RefreshTargets();
+    }
+
+    /// <summary>Removes temporary subscriptions that earlier captures left behind when the app was killed or offline.</summary>
+    private async Task RemoveLeftoversAsync(List<CaptureSummary> captures)
+    {
+        if (profile.IsReadOnly)
+        {
+            return;
+        }
+
+        foreach (var capture in captures)
+        {
+            try
+            {
+                var subscription = capture.LeftoverSubscription!.Value;
+                if (await entities.GetAsync(subscription).ConfigureAwait(true) is not null)
+                {
+                    await entities.DeleteAsync(subscription).ConfigureAwait(true);
+                }
+
+                await store.MarkSubscriptionRemovedAsync(capture.Info).ConfigureAwait(true);
+            }
+#pragma warning disable CA1031 // Tried again on the next connect.
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"Removing {capture.LeftoverSubscription} failed: {ex}");
+            }
+#pragma warning restore CA1031
+        }
     }
 
     // ---- Starting ----

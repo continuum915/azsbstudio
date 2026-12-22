@@ -267,6 +267,32 @@ public sealed class CaptureTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_subscription_left_by_a_crash_is_removed_on_the_next_connect_but_not_while_in_use()
+    {
+        var info = new CaptureInfo { Id = Guid.NewGuid(), ProfileId = _profile.Id, Path = _topic, StartedAt = DateTimeOffset.UtcNow };
+        var left = EntityPath.SubscriptionPath("orders", CaptureSubscription.NewName());
+        _entities.All.Add(EntityDescriptor.From(left, new SubscriptionSettings()));
+        await using (var writer = await _store.CreateAsync(info, Ct))
+        {
+            await writer.SubscriptionAsync(left.Name, Ct);
+
+            // Another copy of the app is still recording.
+            Assert.Null(Assert.Single(await _store.ListAsync(_profile.Id, Ct)).LeftoverSubscription);
+        }
+
+        Assert.Equal(left, Assert.Single(await _store.ListAsync(_profile.Id, Ct)).LeftoverSubscription);
+        await using var page = Page();
+        await page.LoadAsync(Ct);
+        await Until(() => TemporarySubscription is null);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while ((await _store.ListAsync(_profile.Id, Ct))[0].LeftoverSubscription is not null)
+        {
+            Assert.True(DateTime.UtcNow < deadline);
+            await Task.Delay(10, Ct);
+        }
+    }
+
     // ---- The page ----
 
     private CapturesViewModel Page(ConnectionProfile? profile = null, FakeDialogService? dialogs = null) =>
