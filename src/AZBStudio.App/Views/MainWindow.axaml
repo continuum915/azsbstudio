@@ -26,6 +26,9 @@
     <DataTemplate DataType="vm:CapturesViewModel">
       <views:CaptureView />
     </DataTemplate>
+    <DataTemplate DataType="vm:CompareViewModel">
+      <views:CompareView />
+    </DataTemplate>
   </Window.DataTemplates>
 
   <Window.KeyBindings>
@@ -95,6 +98,9 @@
                 <Border Height="1" Background="{DynamicResource Border}" Margin="4,4" />
                 <Button Classes="btn ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                         Content="+ New profile…" Command="{Binding NewProfileCommand}" />
+                <Button Classes="btn ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Content="⇄ Compare namespaces…" Command="{Binding OpenCompareCommand}"
+                        ToolTip.Tip="See what differs between two profiles: missing entities, settings and rule filters" />
               </StackPanel>
             </Border>
           </Popup>
@@ -618,6 +624,7 @@
         <ContentControl Content="{Binding RoutingMap}" IsVisible="{Binding IsRoutingMapOpen}" />
         <ContentControl Content="{Binding Dashboard}" IsVisible="{Binding IsDashboardOpen}" />
         <ContentControl Content="{Binding Captures}" IsVisible="{Binding IsCaptureOpen}" />
+        <ContentControl Content="{Binding Compare}" IsVisible="{Binding IsCompareOpen}" />
       </Panel>
     </Grid>
   </DockPanel>

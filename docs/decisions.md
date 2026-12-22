@@ -528,6 +528,27 @@ so later changes can tell what they would be undoing.
 - **Checked without an emulator:** the file round trip is tested through the SDK's own message types.
   `ImportEmulatorTests` covers the live path but hadn't been run when this was written.
 
+## Comparing namespaces
+
+- **Two profiles, not the connection and something else.** Either side can be any profile, so the page is in the profile
+  menu and its result survives switching profile, which is how you open what's only on the other side.
+- **It only reads.** Creating what's missing from here would turn a report into something that changes production.
+- **Both sides are read fresh,** because an old list would report differences that are gone. The connected profile is read
+  over the open connection, so its request limit and sign-in are shared. The other gets a connection that closes afterwards.
+- **The saved list is the fallback,** with its age and the reason shown. A side with neither is an error, never an empty
+  namespace, which would call everything missing.
+- **Comparing doesn't write to the cache,** or the other profile's "new" and "removed" marks would be used up unseen.
+- **Nothing is called missing from a list that may be incomplete** (a key that can't list, entities added by name). Those
+  are counted in a note. Subscriptions of a topic that couldn't be read are left out on both sides.
+- **Names and forward targets match whatever their case,** as in Service Bus, and because the emulator lowercases them.
+- **A missing topic is one row** with its number of subscriptions, not a row for each.
+- **Filters are compared by meaning only where that's certain:** spacing outside quotes, the order of correlation
+  conditions, and `1=1` for a match-everything filter. A rule with another name and the same filter is one difference.
+  Property types count, since a filter on text never matches a number.
+- **Any setting can be left out.** When one side is the emulator, max size, time to live and partitioning start left out:
+  it caps or lacks them, so they'd differ on nearly every entity.
+- **Checked with simulated namespaces only,** not with a live emulator or Azure.
+
 ## Sending one message many times
 
 - **"Send many" is an option in the send panel,** beside Send later, not a separate screen: it's the same message,

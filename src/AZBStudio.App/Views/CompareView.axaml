@@ -1,0 +1,151 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             xmlns:cmp="using:AZBStudio.Core.Comparison"
+             xmlns:conv="using:AZBStudio.App.Converters"
+             x:Class="AZBStudio.App.Views.CompareView"
+             x:DataType="vm:CompareViewModel">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:ProfileItemViewModel">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding DotColor, Converter={x:Static conv:BrushConverters.FromHex}}" />
+        <TextBlock Text="{Binding Name}" />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+  <UserControl.Styles>
+    <!-- An entity that isn't in the connected namespace can't be opened, so its name isn't a link. -->
+    <Style Selector="Button.link:disabled /template/ ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.link:disabled TextBlock.lname"><Setter Property="Foreground" Value="{DynamicResource Text}" /></Style>
+  </UserControl.Styles>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}"
+            BorderThickness="0,0,0,1" Padding="20,14">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="h1" Text="Compare namespaces" />
+            <TextBlock Classes="muted" TextWrapping="Wrap"
+                       Text="Queues, topics and subscriptions that only one of two profiles has, and settings and rule filters that differ." />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="btn sm" Content="Close" VerticalAlignment="Top"
+                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CloseCompareCommand}" />
+        </Grid>
+
+        <TextBlock Text="Add a second profile to compare with: open the profile menu at the top left and choose New profile." TextWrapping="Wrap"
+                   IsVisible="{Binding NeedsProfile}" />
+
+        <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding !NeedsProfile}">
+          <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Left}" PlaceholderText="Pick a profile" MinWidth="200" MaxWidth="320" IsEnabled="{Binding !IsReading}" />
+          <Button Classes="btn" Content="⇄" Command="{Binding SwapCommand}" ToolTip.Tip="Swap sides" />
+          <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Right}" PlaceholderText="Pick a profile" MinWidth="200" MaxWidth="320" IsEnabled="{Binding !IsReading}" />
+          <Button Classes="btn primary" Content="{Binding CompareLabel}" Command="{Binding CompareCommand}" IsVisible="{Binding !IsReading}" />
+          <Button Classes="btn" Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding IsReading}" />
+          <TextBlock Classes="muted small" Text="{Binding HintText}" VerticalAlignment="Center" />
+          <TextBlock Classes="muted small" Text="{Binding Status}" VerticalAlignment="Center" />
+        </WrapPanel>
+
+        <TextBlock Foreground="{DynamicResource Err}" Text="{Binding ErrorText}" TextWrapping="Wrap"
+                   IsVisible="{Binding ErrorText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+        <StackPanel Spacing="8" IsVisible="{Binding HasResult}">
+          <TextBlock Classes="muted small" Text="{Binding Summary}" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding Notes}" IsVisible="{Binding Notes.Count}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Classes="small" Foreground="{DynamicResource Warn}" Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <WrapPanel ItemSpacing="8" LineSpacing="6">
+            <ListBox Classes="chips" ItemsSource="{Binding Chips}" SelectedItem="{Binding SelectedChip}" SelectionMode="AlwaysSelected" VerticalAlignment="Center">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="4" LineSpacing="4" /></ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:CompareChip"><TextBlock Text="{Binding Label}" /></DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBox Text="{Binding FilterText}" PlaceholderText="Filter by name" Width="200" />
+            <Button Classes="btn" IsVisible="{Binding HasSettings}" ToolTip.Tip="Choose which settings count as a difference">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding SettingsLabel}" />
+                <TextBlock Text="▾" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <StackPanel Width="300" Spacing="6" Margin="4">
+                    <TextBlock Classes="muted small" TextWrapping="Wrap"
+                               Text="Settings that differ, and on how many entities. Untick one to leave it out. When one side is the emulator, the settings it limits start unticked." />
+                    <ScrollViewer MaxHeight="420">
+                      <ItemsControl ItemsSource="{Binding Settings}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ComparedSettingViewModel">
+                            <CheckBox Content="{Binding Label}" IsChecked="{Binding IsCompared}" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <Button Classes="btn" Content="Copy as text" Command="{Binding CopyCommand}" ToolTip.Tip="Copy the differences listed below" />
+          </WrapPanel>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <TextBlock DockPanel.Dock="Top" Classes="muted" Margin="20,16" Text="{Binding EmptyText}" TextWrapping="Wrap">
+      <TextBlock.IsVisible>
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="HasResult" />
+          <Binding Path="!HasRows" />
+        </MultiBinding>
+      </TextBlock.IsVisible>
+    </TextBlock>
+
+    <!-- The sides' names stay in view while the list scrolls -->
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="220,*,*" ColumnSpacing="12" Margin="60,12,48,4" IsVisible="{Binding HasRows}">
+      <TextBlock Grid.Column="1" Classes="section" Text="{Binding LeftName}" TextTrimming="CharacterEllipsis" />
+      <TextBlock Grid.Column="2" Classes="section" Text="{Binding RightName}" TextTrimming="CharacterEllipsis" />
+    </Grid>
+
+    <!-- Virtualized: two unrelated namespaces can differ in every one of 500+ entities. -->
+    <ScrollViewer IsVisible="{Binding HasRows}" VerticalScrollBarVisibility="Visible">
+      <ItemsControl ItemsSource="{Binding Rows}" Margin="20,0,20,28">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:CompareRow">
+            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,8">
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <Button Classes="link" HorizontalAlignment="Left" IsEnabled="{Binding CanOpen}" ToolTip.Tip="{Binding OpenTip}" ToolTip.ShowOnDisabled="True"
+                          Command="{Binding $parent[UserControl].((vm:CompareViewModel)DataContext).OpenEntityCommand}" CommandParameter="{Binding}"
+                          Content="{Binding Link}" ContentTemplate="{StaticResource EntityLinkContent}" />
+                  <Border Grid.Column="1" Classes="tag" Classes.warn="{Binding IsDifferent}" Classes.fwd="{Binding IsOnlyLeft}" Classes.rule="{Binding IsOnlyRight}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StateText}" />
+                  </Border>
+                </Grid>
+                <TextBlock Classes="muted small" Text="{Binding Note}" IsVisible="{Binding HasNote}" TextWrapping="Wrap" Margin="28,0,0,0" />
+                <ItemsControl ItemsSource="{Binding Differences}" Margin="28,0,0,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="cmp:SettingDifference">
+                      <Grid ColumnDefinitions="220,*,*" ColumnSpacing="12" Margin="0,2">
+                        <TextBlock Classes="muted" Text="{Binding Label}" TextWrapping="Wrap" />
+                        <SelectableTextBlock Grid.Column="1" Text="{Binding Left}" TextWrapping="Wrap" />
+                        <SelectableTextBlock Grid.Column="2" Text="{Binding Right}" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

@@ -124,9 +124,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
     public bool IsDashboardOpen => Dashboard is not null;
 
-    public bool ShowDetail => Detail is not null && RoutingMap is null && Dashboard is null && !IsCaptureOpen;
+    public bool ShowDetail => Detail is not null && RoutingMap is null && Dashboard is null && !IsCaptureOpen && !IsCompareOpen;
 
-    public bool ShowEmptyState => Detail is null && RoutingMap is null && Dashboard is null && !IsCaptureOpen;
+    public bool ShowEmptyState => Detail is null && RoutingMap is null && Dashboard is null && !IsCaptureOpen && !IsCompareOpen;
 
     partial void OnDashboardChanged(DashboardViewModel? oldValue, DashboardViewModel? newValue)
     {
@@ -154,6 +154,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
 
         RoutingMap = null;
         IsCaptureOpen = false;
+        IsCompareOpen = false;
         Browser.SelectedRow = null;
         Dashboard = new DashboardViewModel(Browser.AllRows, _connection.Entities.GetRuntimeCountsAsync, Navigate, ConnectedProfile, () => IsWindowActive, openScheduled: ShowScheduled, isShown: Browser.IsShownForCounts);
     }
@@ -187,6 +188,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
     {
         Dashboard = null;
         IsCaptureOpen = false;
+        IsCompareOpen = false;
         Browser.SelectedRow = null;
         RoutingMap = new RoutingMapViewModel(Routing, LiveDescriptors(), CountsFor, Navigate, MassTransit.Topology);
         RoutingProblemCount = RoutingMap.Problems.Count;
@@ -201,6 +203,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RoutingMap = null;
         Dashboard = null;
         IsCaptureOpen = false;
+        IsCompareOpen = false;
         if (!Browser.Reveal(path))
         {
             StatusMessage = $"{path} isn't in this namespace.";
@@ -589,6 +592,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
             _counts = null;
         }
 
+        await CloseCompareAsync().ConfigureAwait(true);
         await CloseCapturesAsync().ConfigureAwait(true);
         await CloseImportAsync().ConfigureAwait(true);
         await BulkSend.CloseAsync().ConfigureAwait(true);
@@ -870,6 +874,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         RoutingMap = null;
         Dashboard = null;
         IsCaptureOpen = false;
+        IsCompareOpen = false;
         var routing = row.IsRemoved || row.IsRule
             ? null
             : new RoutingViewModel(row.Path, Routing, _connection?.Messages, ConnectedProfile, Navigate, massTransit: MassTransit, dialogs: _dialogs, templates: _templates, scheduledLog: _scheduledLog, showScheduled: ShowScheduled, bulk: BulkSend);
@@ -971,6 +976,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase, IAsyncDisposabl
         _backgroundCts?.Cancel();
         _backgroundCts?.Dispose();
         _counts?.Dispose();
+        await CloseCompareAsync().ConfigureAwait(false);
         await CloseCapturesAsync().ConfigureAwait(false);
         await CloseImportAsync().ConfigureAwait(false);
         await BulkSend.StopSendingAsync().ConfigureAwait(false);
