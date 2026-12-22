@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AZBStudio.Core.Entities;
+using AZBStudio.Core.Filtering;
 using AZBStudio.Core.MassTransit;
 using AZBStudio.Core.Messaging;
 using AZBStudio.Core.Profiles;
@@ -310,7 +311,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand),
-        nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand), nameof(SearchAllCommand),
+        nameof(ResubmitAllCommand), nameof(EditAndResubmitCommand), nameof(DeleteCheckedCommand), nameof(ResendCommand), nameof(MoveOrCopyCommand), nameof(MoveAllCommand), nameof(SearchAllCommand),
         nameof(ExportCommand))]
     public partial bool IsBusy { get; set; }
 
@@ -866,13 +867,46 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private async Task MoveOrCopyAsync(CancellationToken cancellationToken)
     {
         var rows = Chosen();
-        if (rows.Count == 0 || _moveContext is null || _dialogs is null)
+        if (rows.Count > 0)
+        {
+            await MoveOrCopyAsync([.. rows.Select(r => r.Message)], [.. _all.Select(r => r.Message)], truncated: false, cancellationToken).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Offered where everything is usually meant to leave: dead letters, and MassTransit error and skipped queues.</summary>
+    public bool ShowsMoveAll => _moveContext is not null
+        && (IsDeadLetter || (Path.Kind == EntityKind.Queue && EntityViewFilter.RoleOf(Path.Name) != QueueRole.Endpoint));
+
+    private bool CanMoveAll() => CanChange() && ShowsMoveAll;
+
+    /// <summary>
+    /// Moves (or copies) every message here, not only the loaded page: reads them all first (up to
+    /// <see cref="MaxScan"/>), then opens the same dialog with all of them chosen.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanMoveAll))]
+    private async Task MoveAllAsync(CancellationToken cancellationToken)
+    {
+        List<ServiceBusMessageView> all = [];
+        var truncated = false;
+        await RunAsync(async token =>
+        {
+            (all, truncated) = await ScanAsync(n => Status = $"Reading {Where}… {n:N0}", token).ConfigureAwait(true);
+            Status = all.Count == 0 ? EmptyText : $"Read {all.Count:N0} {Plural(all.Count, "message")}.";
+        }, cancellationToken).ConfigureAwait(true);
+        if (all.Count > 0)
+        {
+            await MoveOrCopyAsync(all, all, truncated, cancellationToken).ConfigureAwait(true);
+        }
+    }
+
+    private async Task MoveOrCopyAsync(IReadOnlyList<ServiceBusMessageView> chosen, IReadOnlyList<ServiceBusMessageView> loaded, bool truncated, CancellationToken cancellationToken)
+    {
+        if (_moveContext is null || _dialogs is null)
         {
             return;
         }
 
-        var dialog = new MoveMessagesViewModel(Path, SubQueue, [.. rows.Select(r => r.Message)], [.. _all.Select(r => r.Message)],
-            _moveContext(), ProfileName, _dialogs, _time);
+        var dialog = new MoveMessagesViewModel(Path, SubQueue, chosen, loaded, _moveContext(), ProfileName, _dialogs, _time);
         await _dialogs.MoveMessagesAsync(dialog).ConfigureAwait(true);
         if (!dialog.Saved || dialog.Target is not { } target)
         {
@@ -905,7 +939,8 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 ? await _messages!.MoveAsync(Path, SubQueue, [.. messages.Select(m => m.SequenceNumber)], target.Path, options, progress, token).ConfigureAwait(true)
                 : await _messages!.CopyAsync(target.Path, messages, options, progress, token).ConfigureAwait(true);
             finished = true;
-            Status = DescribeTransfer($"{verb} to {target.Name}:", result, messages.Count, $"no longer in {(IsDeadLetter ? "the dead-letter queue" : Path.Name)}");
+            Status = DescribeTransfer($"{verb} to {target.Name}:", result, messages.Count, $"no longer in {(IsDeadLetter ? "the dead-letter queue" : Path.Name)}")
+                + (truncated && !result.Cancelled ? $" Only the first {MaxScan:N0} were read; run it again for the rest." : string.Empty);
             StatusIsError = !result.Succeeded;
             await NotifyChangedAsync().ConfigureAwait(true);
             if (dialog.IsMove)

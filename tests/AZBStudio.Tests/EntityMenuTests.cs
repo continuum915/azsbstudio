@@ -60,6 +60,27 @@ public sealed class EntityMenuTests : IDisposable
     }
 
     [Fact]
+    public async Task Move_dead_letters_opens_the_dialog_on_the_dead_letter_tab_and_move_all_skips_endpoints()
+    {
+        var vm = await ConnectedAsync();
+        var orders = Row(vm, EntityPath.Queue("orders"));
+        Assert.False(vm.MoveAllMessagesCommand.CanExecute(orders));
+        Assert.True(vm.MoveDeadLettersCommand.CanExecute(orders));
+
+        var dead = EntityPath.Queue("orders");
+        _connections.Messages.Queue(dead, SubQueue.DeadLetter).Add(FakeMessageService.Message(1));
+        MoveMessagesViewModel? shown = null;
+        _dialogs.OnMoveMessages = d => shown = d;
+
+        await vm.MoveDeadLettersCommand.ExecuteAsync(orders);
+
+        Assert.Equal(EntityTab.DeadLetter, vm.Detail!.SelectedTab.Tab);
+        Assert.NotNull(shown);
+        Assert.Equal(1, shown.Count);
+        Assert.Equal(SubQueue.DeadLetter, shown.SubQueue);
+    }
+
+    [Fact]
     public async Task Peek_opens_the_messages_tab_and_peeks_again_when_open()
     {
         var vm = await ConnectedAsync();
