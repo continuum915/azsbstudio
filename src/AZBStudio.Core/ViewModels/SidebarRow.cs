@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AZBStudio.Core.ViewModels;
 
-/// <summary>A row of the sidebar list: an entity, a name-prefix group, or a section header (Topics, Queues).</summary>
+/// <summary>A row of the sidebar list: an entity, a name-prefix group, or a section header (Pinned, Topics, Queues).</summary>
 public abstract partial class SidebarRow : ViewModelBase
 {
     /// <summary>Pixels of indent per tree level.</summary>
@@ -41,6 +41,9 @@ public sealed partial class GroupRowViewModel : SidebarRow
 
     /// <summary>A section header (Topics, Queues) rather than a name-prefix group.</summary>
     public bool IsSection { get; }
+
+    /// <summary>Whether name-prefix groups can be under it. The pinned section and the flat list's sections only list entities.</summary>
+    public bool HoldsGroups => !IsSection || Key is "section:t" or "section:q";
 
     /// <summary>Whether this groups queues (otherwise topics).</summary>
     public bool IsQueues => Key.StartsWith("q:", StringComparison.Ordinal) || Key == "section:q";

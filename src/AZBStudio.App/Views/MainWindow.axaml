@@ -31,6 +31,7 @@
   <Window.KeyBindings>
     <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
     <KeyBinding Gesture="Shift+F5" Command="{Binding RefreshEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}" />
+    <KeyBinding Gesture="Ctrl+D" Command="{Binding Browser.TogglePinCommand}" CommandParameter="{Binding Browser.SelectedRow}" />
   </Window.KeyBindings>
 
   <DockPanel>
@@ -410,6 +411,10 @@
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Capture new messages…" Command="{Binding CaptureEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Pin to top" InputGesture="Ctrl+D" Command="{Binding Browser.TogglePinCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.CanPin, FallbackValue=False}" />
+                <MenuItem Header="Unpin" InputGesture="Ctrl+D" Command="{Binding Browser.TogglePinCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding Browser.SelectedRow.IsPinned, FallbackValue=False}" />
                 <Separator IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Edit…" Command="{Binding EditEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
@@ -434,9 +439,9 @@
                           IsVisible="{Binding Browser.SelectedRow.IsSubscription, FallbackValue=False}" />
                 <Separator IsVisible="{Binding Browser.SelectedRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <MenuItem Header="Open all below" Command="{Binding Browser.ExpandBelowCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
-                          IsVisible="{Binding Browser.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          IsVisible="{Binding Browser.SelectedGroup.HoldsGroups, FallbackValue=False}" />
                 <MenuItem Header="Close all below" Command="{Binding Browser.CollapseBelowCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
-                          IsVisible="{Binding Browser.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          IsVisible="{Binding Browser.SelectedGroup.HoldsGroups, FallbackValue=False}" />
                 <MenuItem Header="{Binding Browser.SelectedGroup.Prefix, StringFormat='Exclude {0}…'}" Command="{Binding Browser.ExcludeGroupCommand}" CommandParameter="{Binding Browser.SelectedGroup}"
                           IsVisible="{Binding !Browser.SelectedGroup.IsSection, FallbackValue=False}" />
                 <MenuItem Header="Hide" Command="{Binding HideEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"

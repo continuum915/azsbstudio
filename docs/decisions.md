@@ -271,6 +271,19 @@ so later changes can tell what they would be undoing.
 - **Still one flat, virtualized list underneath**: groups are rows with an indent, so scrolling stays as fast as before.
   Tree is the default for every profile; "Flat list" gives back the old list, and the choice is saved per profile.
 
+## Pinned entities
+
+- **A pinned queue or topic moves to the Pinned section** rather than being listed twice, so there's one row to select and
+  one place its counts show. A topic brings its subscriptions and an endpoint its `_error` and `_skipped` queues. One of
+  those queues can be pinned by itself; subscriptions can't, since they're one click away under a pinned topic.
+- **The label is the last two parts of the name** (`jobs.icreatejobticket`), and more when two pins would look the same.
+  Versions such as `v1` don't count as a part. The full name is in the tooltip: names here share long prefixes, so
+  showing it would put the part that matters out of view.
+- **The filter and search apply to pins too.** A pin that ignored them would show up under "only error queues".
+- **Saved with the sidebar layout** in `sidebar-layouts.json`. A pin outlives its entity, so one that's deleted and
+  recreated is pinned again.
+- **Pinning keeps your place:** the open entity stays open, with anything typed in it, and the list doesn't scroll.
+
 ## Capture
 
 - **Topics are recorded through a temporary subscription** (`azbstudio-capture-…`), which gets its own copy of every

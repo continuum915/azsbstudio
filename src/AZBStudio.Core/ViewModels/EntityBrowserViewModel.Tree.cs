@@ -8,11 +8,13 @@ using CommunityToolkit.Mvvm.Input;
 namespace AZBStudio.Core.ViewModels;
 
 /// <summary>
-/// The sidebar's tree view: Topics and Queues sections, each grouping names that share a prefix
+/// The sidebar's tree view: Topics and Queues sections (under the pinned entities, if any), each grouping names that share a prefix
 /// (<see cref="PrefixTree"/>), with MassTransit _error/_skipped queues nested under their endpoint queue.
 /// </summary>
 public sealed partial class EntityBrowserViewModel
 {
+    private const string PinnedSection = "section:p";
+    private const string OthersSection = "section:o";
     private const string TopicSection = "section:t";
     private const string QueueSection = "section:q";
 
@@ -55,9 +57,15 @@ public sealed partial class EntityBrowserViewModel
     /// <summary>The selected list row: an entity (then also <see cref="SelectedRow"/>) or a group.</summary>
     public SidebarRow? SelectedItem
     {
-        get => (SidebarRow?)SelectedRow ?? SelectedGroup;
+        get => _syncing ? null : (SidebarRow?)SelectedRow ?? SelectedGroup;
         set
         {
+            if (_syncing)
+            {
+                // The list drops its selection when that row moves, which isn't the user deselecting it.
+                return;
+            }
+
             if (value is GroupRowViewModel group)
             {
                 SelectedGroup = group;
@@ -80,7 +88,10 @@ public sealed partial class EntityBrowserViewModel
     public SidebarLayout Layout => new(
         !IsTreeView,
         [.. _open.Order(StringComparer.OrdinalIgnoreCase), .. _expandedTopics.Order(StringComparer.Ordinal).Select(t => "topic:" + t)],
-        [.. _closedSections.Order(StringComparer.Ordinal)]);
+        [.. _closedSections.Order(StringComparer.Ordinal)])
+    {
+        Pinned = [.. _pins.Order(StringComparer.Ordinal)],
+    };
 
     /// <summary>Restores a profile's saved layout without raising <see cref="LayoutChanged"/>.</summary>
     public void SetLayout(SidebarLayout layout)
@@ -102,6 +113,9 @@ public sealed partial class EntityBrowserViewModel
 
         _closedSections.Clear();
         _closedSections.UnionWith(layout.ClosedSections);
+        _pins.Clear();
+        _pins.UnionWith(layout.Pinned);
+        ApplyPins();
         _restoringLayout = true;
         try
         {
@@ -325,7 +339,7 @@ public sealed partial class EntityBrowserViewModel
         foreach (var topic in visible.Where(r => r.IsTopic))
         {
             var listed = include(topic);
-            var hidden = topic.IsUserHidden && !ShowHidden && topic.Path != _pinned;
+            var hidden = topic.IsUserHidden && !ShowHidden && topic.Path != _linkedTo;
             if (!listed && (hidden || !subs[topic.Name].Any()))
             {
                 continue;
@@ -346,6 +360,7 @@ public sealed partial class EntityBrowserViewModel
             var role = EntityViewFilter.RoleOf(queue.Name);
             var suffix = role switch { QueueRole.Error => "_error".Length, QueueRole.Skipped => "_skipped".Length, _ => 0 };
             if (suffix > 0
+                && !queue.IsPinned // Pinned itself, so it's in the pinned section rather than under its endpoint.
                 && queuesByName.TryGetValue(queue.Name[..^suffix], out var endpoint)
                 && (include(endpoint) || !endpoint.IsUserHidden || ShowHidden))
             {
@@ -406,7 +421,7 @@ public sealed partial class EntityBrowserViewModel
             foreach (var group in groups)
             {
                 _members[group].Add(row);
-                if (!row.IsSubscription && !row.IsContext)
+                if (IsCounted(row, group.Key))
                 {
                     group.EntityCount++;
                 }
@@ -438,14 +453,8 @@ public sealed partial class EntityBrowserViewModel
 
         GroupRowViewModel Group(string key, string label, string prefix, bool isSection, int depth)
         {
-            if (!_groups.TryGetValue(key, out var group) || group.Label != label)
-            {
-                group = new GroupRowViewModel(key, label, prefix, isSection);
-                _groups[key] = group;
-            }
-
+            var group = GetGroup(key, label, prefix, isSection, depth);
             seenGroups.Add(key);
-            group.Depth = depth;
             group.EntityCount = 0;
             _members[group] = [];
             return group;
@@ -501,8 +510,7 @@ public sealed partial class EntityBrowserViewModel
             groupPath.RemoveAt(groupPath.Count - 1);
         }
 
-        var topicTree = PrefixTree.Build(topics, t => t.Name);
-        EmitSection(TopicSection, "Topics", topicTree, "t:", (leaf, depth, shown) =>
+        void EmitTopic(PrefixLeaf<EntityRowViewModel> leaf, int depth, bool shown)
         {
             var topic = leaf.Item;
             var topicSubs = subs[topic.Name].OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
@@ -527,10 +535,9 @@ public sealed partial class EntityBrowserViewModel
                     AddEntity(sub, sub.Name, depth + 1);
                 }
             }
-        });
+        }
 
-        var queueTree = PrefixTree.Build(topQueues, q => q.Name);
-        EmitSection(QueueSection, "Queues", queueTree, "q:", (leaf, depth, shown) =>
+        void EmitQueue(PrefixLeaf<EntityRowViewModel> leaf, int depth, bool shown)
         {
             var queue = leaf.Item;
             Count(queue);
@@ -566,7 +573,21 @@ public sealed partial class EntityBrowserViewModel
                     AddEntity(child, child.Name[queue.Name.Length..], depth + 1);
                 }
             }
+        }
+
+        EmitSection(PinnedSection, "Pinned", PinnedGroup(topics.Concat(topQueues).Where(r => r.IsPinned)), string.Empty, (leaf, depth, shown) =>
+        {
+            if (leaf.Item.IsTopic)
+            {
+                EmitTopic(leaf, depth, shown);
+            }
+            else
+            {
+                EmitQueue(leaf, depth, shown);
+            }
         });
+        EmitSection(TopicSection, "Topics", PrefixTree.Build(topics.Where(t => !t.IsPinned), t => t.Name), "t:", EmitTopic);
+        EmitSection(QueueSection, "Queues", PrefixTree.Build(topQueues.Where(q => !q.IsPinned), q => q.Name), "q:", EmitQueue);
 
         foreach (var group in _members.Keys)
         {
@@ -580,6 +601,19 @@ public sealed partial class EntityBrowserViewModel
 
         _revealTarget = null;
         return list;
+    }
+
+    /// <summary>The row for a group or section, reused between rebuilds so the list keeps it.</summary>
+    private GroupRowViewModel GetGroup(string key, string label, string prefix, bool isSection, int depth)
+    {
+        if (!_groups.TryGetValue(key, out var group) || group.Label != label)
+        {
+            group = new GroupRowViewModel(key, label, prefix, isSection);
+            _groups[key] = group;
+        }
+
+        group.Depth = depth;
+        return group;
     }
 
     /// <summary>Whether <paramref name="target"/> is in the group (for a subscription, its topic; for an _error queue, its endpoint).</summary>

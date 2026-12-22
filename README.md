@@ -49,6 +49,8 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   only), with each group's entity count and dead letters shown while it's closed. MassTransit `_error` and `_skipped`
   queues sit under their endpoint queue, which shows "N failed" when closed. Open groups are remembered per connection;
   "Flat list" switches back to one list of full names.
+- Pinned queues and topics: right-click, "Pin to top" (or Ctrl+D) keeps an entity in a section above the rest, in the tree
+  and the flat list, with its subscriptions or `_error` queue under it. Saved per connection.
 - Create, edit and delete queues, topics, subscriptions and rules, on the emulator too (admin API in emulator 2.0+), with "Save to Config.json" so emulator changes survive restarts.
 
 ## Solution layout

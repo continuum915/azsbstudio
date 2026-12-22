@@ -30,7 +30,7 @@ public sealed record RoleModeChoice(RoleMode Mode, string Label);
 /// The sidebar: one virtualized list built from the cached index. By default a tree of Topics and Queues
 /// sections grouped by name prefix (see the Tree part); otherwise a flat list of topics (expandable to
 /// subscriptions) then queues. With search, the connection's <see cref="EntityViewFilter"/>, chips as shortcuts
-/// into it, and "Recently removed".
+/// into it, "Recently removed", and pinned entities on top (see the Pins part).
 /// </summary>
 public sealed partial class EntityBrowserViewModel : ViewModelBase
 {
@@ -49,7 +49,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     private EntityFilterEvaluator _eval = EntityFilterEvaluator.Default;
     private bool _removedView;
     private bool _searchIgnoresFilter;
-    private EntityPath? _pinned;
+    private EntityPath? _linkedTo;
 
     public static IReadOnlyList<FilterChip> Chips { get; } =
     [
@@ -102,7 +102,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             if (value == BrowserFilter.RecentlyRemoved)
             {
                 _removedView = true;
-                _pinned = null;
+                _linkedTo = null;
                 NotifyFilter();
                 Rebuild();
             }
@@ -263,7 +263,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     {
         ArgumentNullException.ThrowIfNull(filter);
         _eval = new EntityFilterEvaluator(filter);
-        _pinned = null;
+        _linkedTo = null;
         IncludeText = string.Join(Environment.NewLine, filter.Include);
         ExcludeText = string.Join(Environment.NewLine, filter.Exclude);
         PatternProblem = _eval.InvalidPatterns.Count == 0
@@ -450,6 +450,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
         EntityCount = _rows.Values.Count(r => !r.IsRemoved);
         RemovedCount = _rows.Values.Count(r => r.IsRemoved);
         ApplyHidden();
+        ApplyPins();
         Rebuild();
         EntitiesLoaded?.Invoke(this, EventArgs.Empty);
     }
@@ -476,7 +477,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             NotifyFilter();
         }
 
-        _pinned = path;
+        _linkedTo = path;
         _revealTarget = path;
         Rebuild();
         if (!Rows.Contains(row))
@@ -501,17 +502,56 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     public IReadOnlyList<EntityPath> ShownRemovedPaths() =>
         Rows.Where(r => r.IsRemoved && !r.Entity.Hidden && !_removedView).Select(r => r.Path).ToList();
 
+    /// <summary>The list is being updated, so what it says about its selection is ignored until it's done.</summary>
+    private bool _syncing;
+
+    /// <summary>The selected row moved and is being selected again, which shouldn't scroll the list to it.</summary>
+    [ObservableProperty]
+    public partial bool IsRestoringSelection { get; private set; }
+
     private void Rebuild()
     {
         var selected = SelectedRow?.Path;
         var next = BuildRows();
         var entities = next.OfType<EntityRowViewModel>().ToList();
 
-        Sync(Items, next);
+        var selectionMoves = false;
+        void OnItemsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+            selectionMoves |= e.OldItems is { } old && (old.Contains(SelectedRow) || old.Contains(SelectedGroup));
+
+        _syncing = true;
+        Items.CollectionChanged += OnItemsChanged;
+        try
+        {
+            Sync(Items, next);
+            if (selectionMoves)
+            {
+                // The list has dropped its selection. Say so, or its binding sees no change when it's put back below.
+                OnPropertyChanged(nameof(SelectedItem));
+            }
+        }
+        finally
+        {
+            Items.CollectionChanged -= OnItemsChanged;
+            _syncing = false;
+        }
+
         Sync(Rows, entities);
 
         ShownCount = _rows.Values.Count(r => !r.IsRemoved && Passes(r));
         SelectedRow = selected is { } p && _rows.TryGetValue(p, out var keep) && entities.Contains(keep) ? keep : null;
+        if (SelectedGroup is { } group && !Items.Contains(group))
+        {
+            SelectedGroup = null;
+        }
+
+        if (selectionMoves)
+        {
+            IsRestoringSelection = true;
+            OnPropertyChanged(nameof(SelectedItem));
+            IsRestoringSelection = false;
+        }
+
         RowsRebuilt?.Invoke(this, EventArgs.Empty);
     }
 
@@ -556,8 +596,8 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
     private bool Listed(EntityRowViewModel row)
     {
         var passes = Passes(row);
-        row.FilterNote = !passes && row.Path == _pinned ? "filtered out" : null;
-        return passes || row.Path == _pinned;
+        row.FilterNote = !passes && row.Path == _linkedTo ? "filtered out" : null;
+        return passes || row.Path == _linkedTo;
     }
 
     private List<SidebarRow> BuildRows()
@@ -621,7 +661,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                     row.MatchHint = hints[row];
                 }
 
-                return Flat(result, keepHints: true);
+                return WithPinnedFirst(Flat(result, keepHints: true));
             }
 
             var visible = _rows.Values.Where(r => !r.Entity.Hidden).ToList();
@@ -634,7 +674,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             _openAll = false;
             if (ViewFilter.HasStateFilter)
             {
-                return Flat(visible.Where(Listed).OrderBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase));
+                return WithPinnedFirst(Flat(visible.Where(Listed).OrderBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase)));
             }
 
             // Tree: topics (with expanded subscriptions), then queues. A topic that is filtered out but has
@@ -644,7 +684,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
             foreach (var topic in visible.Where(r => r.IsTopic).OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
                 var listed = Listed(topic);
-                var hidden = topic.IsUserHidden && !ShowHidden && topic.Path != _pinned;
+                var hidden = topic.IsUserHidden && !ShowHidden && topic.Path != _linkedTo;
                 if (!listed && (hidden || !subs[topic.Name].Any()))
                 {
                     continue;
@@ -682,7 +722,7 @@ public sealed partial class EntityBrowserViewModel : ViewModelBase
                 list.Add(queue);
             }
 
-            return list;
+            return WithPinnedFirst(list);
         }
         finally
         {
