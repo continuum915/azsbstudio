@@ -26,6 +26,7 @@ public sealed partial class MainWindowViewModel
 
         RoutingMap = null;
         Dashboard = null;
+        IsCompareOpen = false;
         Browser.SelectedRow = null;
         IsCaptureOpen = true;
         Captures.RefreshTargets();

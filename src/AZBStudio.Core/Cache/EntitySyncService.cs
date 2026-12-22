@@ -14,6 +14,9 @@ public sealed record SyncOutcome(IReadOnlyList<CachedEntity> Entities, EntityCac
 /// </summary>
 public sealed record EntityRefreshOutcome(IReadOnlyList<CachedEntity> Entities, EntityCacheDiff Diff, Func<EntityPath, bool> Scope, bool Exists);
 
+/// <summary>Everything a namespace listed, with rules in their subscriptions, and the topics whose subscriptions couldn't be read.</summary>
+public sealed record NamespaceListing(IReadOnlyList<EntityDescriptor> Entities, IReadOnlyList<string> FailedTopics);
+
 /// <summary>How long a sync took and what it found.</summary>
 /// <param name="ListElapsed">Time until every queue and topic was listed.</param>
 /// <param name="Requests">Subscription listings plus rule fetches (queue and topic pages are not counted).</param>
@@ -63,23 +66,7 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
             run.Cached = await cache.LoadAsync(profileId, cancellationToken).ConfigureAwait(false);
         }
 
-        TimeSpan listElapsed;
-        try
-        {
-            var queues = Task.Run(() => run.ListQueuesAsync(), token);
-            var topics = includeTopics ? Task.Run(() => run.ListTopicsAsync(), token) : Task.CompletedTask;
-            await Task.WhenAll(queues, topics).ConfigureAwait(false);
-            listElapsed = clock.Elapsed;
-            run.Report(force: true);
-            await Task.WhenAll(run.TopicTasks).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Listing queues or topics failed: stop the subscription work still running.
-            await stop.CancelAsync().ConfigureAwait(false);
-            throw;
-        }
-
+        var listElapsed = await run.ListAllAsync(includeTopics, stop).ConfigureAwait(false);
         var now = time.GetUtcNow();
 
         // Subscriptions of a topic whose listing failed are out of scope, so they aren't marked removed.
@@ -103,6 +90,23 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
             clock.Elapsed);
         AppLog.Info($"Sync: {stats.Describe()}");
         return new SyncOutcome(all, diff, run.FailedTopics, stats, run.TopicError);
+    }
+
+    /// <summary>Reads the whole namespace the way a sync does, without touching any cache.</summary>
+    /// <param name="progress">Receives how many entities have been listed so far.</param>
+    public static async Task<NamespaceListing> ListAsync(
+        IEntityManager entities, bool includeTopics = true, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var run = new Run(entities, progress is null ? null : new CountProgress(progress), Stopwatch.StartNew(), TimeProvider.System, stop.Token);
+        await run.ListAllAsync(includeTopics, stop).ConfigureAwait(false);
+        return new NamespaceListing(run.Found, run.FailedTopics);
+    }
+
+    private sealed class CountProgress(IProgress<int> inner) : IProgress<IReadOnlyList<CachedEntity>>
+    {
+        public void Report(IReadOnlyList<CachedEntity> value) => inner.Report(value.Count);
     }
 
     /// <summary>
@@ -214,7 +218,29 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
 
         public int Requests => _requests;
 
-        public async Task ListQueuesAsync()
+        /// <summary>Lists everything into <see cref="Found"/>. Returns how long the queues and topics alone took.</summary>
+        /// <param name="stop">The source of this run's token, cancelled when listing fails so nothing keeps running.</param>
+        public async Task<TimeSpan> ListAllAsync(bool includeTopics, CancellationTokenSource stop)
+        {
+            try
+            {
+                var queues = Task.Run(ListQueuesAsync, token);
+                var topics = includeTopics ? Task.Run(ListTopicsAsync, token) : Task.CompletedTask;
+                await Task.WhenAll(queues, topics).ConfigureAwait(false);
+                var elapsed = clock.Elapsed;
+                Report(force: true);
+                await Task.WhenAll(TopicTasks).ConfigureAwait(false);
+                return elapsed;
+            }
+            catch
+            {
+                // Listing queues or topics failed: stop the subscription work still running.
+                await stop.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        private async Task ListQueuesAsync()
         {
             await foreach (var queue in entities.ListQueuesAsync(token).ConfigureAwait(false))
             {
@@ -227,7 +253,7 @@ public sealed class EntitySyncService(IEntityCache cache, TimeProvider time)
             }
         }
 
-        public async Task ListTopicsAsync()
+        private async Task ListTopicsAsync()
         {
             await foreach (var topic in entities.ListTopicsAsync(token).ConfigureAwait(false))
             {
