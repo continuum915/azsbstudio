@@ -18,7 +18,7 @@ internal static class AppPaths
     /// <summary>Each profile's sidebar filter: types, queue roles, name patterns and hidden entities.</summary>
     public static string ViewFiltersFile => Path.Combine(DataDirectory, "view-filters.json");
 
-    /// <summary>Each profile's sidebar layout: tree or flat, and which groups are open.</summary>
+    /// <summary>Each profile's sidebar layout: tree or flat, which groups are open, and pinned entities.</summary>
     public static string SidebarLayoutsFile => Path.Combine(DataDirectory, "sidebar-layouts.json");
 
     /// <summary>Captured messages: a folder per profile, a file per capture.</summary>

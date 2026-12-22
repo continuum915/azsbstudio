@@ -62,6 +62,20 @@ public partial class MainWindow : Window
             };
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
+        // A selected row that moves (when it's pinned, say) is selected again in its new place, but the list stays where
+        // it was scrolled to. Turning scrolling back on scrolls at once, so that waits until another row is selected.
+        viewModel.Browser.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EntityBrowserViewModel.IsRestoringSelection) && viewModel.Browser.IsRestoringSelection)
+            {
+                EntityList.AutoScrollToSelectedItem = false;
+            }
+            else if (e.PropertyName == nameof(EntityBrowserViewModel.SelectedRow))
+            {
+                EntityList.AutoScrollToSelectedItem = true;
+            }
+        };
+
         // Restore the sidebar width the user last dragged it to.
         _uiSettings = uiSettings;
         if (_uiSettings.SidebarWidth is double width && double.IsFinite(width))

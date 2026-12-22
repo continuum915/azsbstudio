@@ -2,12 +2,15 @@ using System.Text.Json;
 
 namespace AZBStudio.Core.Navigation;
 
-/// <summary>How the sidebar was laid out for a profile: tree or flat, and which groups, topics and sections were open.</summary>
+/// <summary>How the sidebar was laid out for a profile: tree or flat, which groups, topics and sections were open, and what is pinned.</summary>
 public sealed record SidebarLayout(bool Flat, IReadOnlyList<string> Open, IReadOnlyList<string> ClosedSections)
 {
     public static SidebarLayout Default { get; } = new(false, [], []);
 
-    public bool IsDefault => !Flat && Open.Count == 0 && ClosedSections.Count == 0;
+    /// <summary>Entities pinned to the top, as "queue:name" or "topic:name". Files from before pins don't have it.</summary>
+    public IReadOnlyList<string> Pinned { get; init; } = [];
+
+    public bool IsDefault => !Flat && Open.Count == 0 && ClosedSections.Count == 0 && Pinned.Count == 0;
 }
 
 /// <summary>Each profile's <see cref="SidebarLayout"/>.</summary>

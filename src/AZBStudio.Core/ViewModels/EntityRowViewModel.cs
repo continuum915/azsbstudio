@@ -22,7 +22,7 @@ public sealed partial class EntityRowViewModel : SidebarRow
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Settings), nameof(IsAddedByName), nameof(FilterTag), nameof(HasFilterTag), nameof(ForwardTarget), nameof(HasForward),
-        nameof(IsRemoved), nameof(HoldsMessages), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
+        nameof(IsRemoved), nameof(CanPin), nameof(HoldsMessages), nameof(RemovedAt), nameof(RemovedText), nameof(SubscriptionCountText), nameof(Tags), nameof(IfTagged), nameof(IfRemoved))]
     public partial CachedEntity Entity { get; set; }
 
     public EntityPath Path => Entity.Path;
@@ -47,6 +47,14 @@ public sealed partial class EntityRowViewModel : SidebarRow
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayName))]
     public partial string? TreeLabel { get; set; }
+
+    /// <summary>Kept in the section at the top of the sidebar.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanPin))]
+    public partial bool IsPinned { get; set; }
+
+    /// <summary>A queue or topic that exists and isn't pinned yet. A subscription comes with its topic.</summary>
+    public bool CanPin => (IsQueue || IsTopic) && !IsRemoved && !IsPinned;
 
     public EntityKind Kind => Path.Kind;
 
