@@ -34,12 +34,13 @@
                 ToolTip.Tip="Save the checked messages, or every message the filter shows, as a JSON file" />
         <Button Classes="btn danger" Content="{Binding DeleteLabel}" Command="{Binding DeleteCheckedCommand}" IsVisible="{Binding IsDeadLetter}"
                 ToolTip.Tip="Delete the checked dead letters" />
-        <Button Classes="btn danger" Content="Purge…" Command="{Binding PurgeCommand}" ToolTip.Tip="Delete every message here" />
+        <Button Classes="btn danger" Content="Purge…" Command="{Binding PurgeCommand}" ToolTip.Tip="Delete every message here. Deferred messages stay." />
         <Button Classes="btn" Content="Stop" Command="{Binding StopCommand}" IsVisible="{Binding CanStop}" ToolTip.Tip="Stop part-way" />
       </WrapPanel>
       <views:SessionBar IsVisible="{Binding HasSessions}" />
+      <views:DeferredBar IsVisible="{Binding HasDeferred}" />
       <!-- Search -->
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <TextBox Text="{Binding FilterText}" PlaceholderText="Filter: text, subject:Order, region=EU, deliveries&gt;3, type:OrderSubmitted, -reason:TTL"
                  ToolTip.Tip="{x:Static vm:MessagesViewModel.FilterHelp}" FontFamily="{DynamicResource MonoFont}" />
         <ComboBox Grid.Column="1" ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding SelectedTypeFilter}" IsVisible="{Binding HasTypeFilters}"
@@ -47,6 +48,8 @@
         <Button Grid.Column="2" Classes="btn ghost sm" Content="Clear" Command="{Binding ClearFilterCommand}" IsVisible="{Binding IsFiltered}" VerticalAlignment="Center" />
         <Button Grid.Column="3" Classes="btn" Content="Search all" Command="{Binding SearchAllCommand}"
                 ToolTip.Tip="Peek every message here (up to 5,000) so the filter covers the whole queue, not only the loaded page" />
+        <Button Grid.Column="4" Classes="btn" Content="Find deferred" Command="{Binding FindDeferredCommand}"
+                ToolTip.Tip="Peek through the whole queue and list only the messages a consumer has deferred" />
       </Grid>
       <TextBlock Classes="muted small" TextWrapping="Wrap" Text="{Binding MatchText}" IsVisible="{Binding IsFiltered}" />
     </StackPanel>
@@ -96,6 +99,7 @@
                     <Border Classes="tag err" IsVisible="{Binding HasDeadLetterReason}"><TextBlock Text="{Binding DeadLetterReason}" /></Border>
                     <Border Classes="tag warn" IsVisible="{Binding IsLocked}"><TextBlock Text="locked" /></Border>
                     <Border Classes="tag no" IsVisible="{Binding IsScheduled}" ToolTip.Tip="Waiting for its scheduled time; it's on the Scheduled tab too"><TextBlock Text="{Binding ScheduledTag}" /></Border>
+                    <Border Classes="tag warn" IsVisible="{Binding IsDeferred}" ToolTip.Tip="Set aside by a consumer. Only receiving it by sequence number gets it."><TextBlock Text="deferred" /></Border>
                   </StackPanel>
                   <TextBlock Classes="muted small" Text="{Binding BodyPreview}" TextTrimming="CharacterEllipsis" />
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsLocked}" Margin="0,4,0,0">
