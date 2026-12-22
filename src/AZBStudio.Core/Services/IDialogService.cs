@@ -25,7 +25,7 @@ public interface IDialogService
     /// <summary>Opens the diagnostic log in the system's text viewer.</summary>
     Task OpenLogAsync() => Task.CompletedTask;
 
-    /// <summary>Asks for one existing file, e.g. a contracts DLL. Returns its local path, or null when cancelled.</summary>
+    /// <summary>Asks for one existing file, e.g. a contracts DLL. Separate several patterns with ";". Returns its local path, or null when cancelled.</summary>
     Task<string?> PickFileAsync(string title, string filterName, string pattern);
 
     /// <summary>Asks where to save a file. Returns its local path, or null when cancelled.</summary>

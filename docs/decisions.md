@@ -468,3 +468,29 @@ so later changes can tell what they would be undoing.
 - **Every package is installed over an older version before it's released,** on each system, by `packaging/test-update.sh`.
 - **macOS is added to the draft separately,** so a shortage of macOS machines doesn't hold up the others.
 - **Not code-signed yet.** It needs a paid certificate for Windows and an Apple developer account for macOS.
+
+## Importing messages from a file
+
+- **Import is a copy whose source is a file.** It uses the Move or copy dialog and `CopyAsync`, so targets, message IDs,
+  Edit properties, MassTransit fault headers, batches and failures work the same. What a copy drops (the dead-letter
+  reason, the schedule) an import drops too; the dialog says when messages were scheduled for later.
+- **Files now keep everything the producer set.** Exports used to lose reply-to, reply-to session ID, To and time to
+  live; captures lost the same. Exports also lost property types (a long read back as an int, a Guid as text, bytes
+  altogether) and a JSON body's formatting. Exports carry `formatVersion` 2 and captures `version` 2. Older files still
+  import, with a note about what they lack.
+- **Types sit beside the values** in `applicationPropertyTypes`, only for those JSON can't show (anything but text, true
+  or false, and int), so an export still reads like the message.
+- **`bodyBase64` accompanies a JSON body only when its exact bytes would be lost** (spacing, escapes). If the readable
+  `body` beside it says something else it was edited by hand, and it wins. That way a file can be changed before importing.
+- **Capture files (`.jsonl`) import directly** as well as through a capture's own Export, which can filter first.
+- **A message that can't be read doesn't stop the rest.** The dialog counts them and says what's wrong with the first.
+- **"Import…" is on every queue, topic and subscription**, and that entity (a subscription's topic) is the default
+  target. The queue or topic with the name the messages came from, and an error queue's endpoint, are suggested.
+- **New message IDs by default wherever the target has duplicate detection**, unlike a move. A file is often replayed
+  more than once, and with the old IDs the second run would disappear without an error.
+- **Progress and the result show in a bar across the window**, because a topic has no message list. "Import the other N"
+  opens the dialog again with only what wasn't sent, so a retry doesn't send the rest twice. Switching profile stops
+  an import after its current batch.
+- **More than 100 messages to Azure needs the target's name typed**, like a large move.
+- **Checked without an emulator:** the file round trip is tested through the SDK's own message types.
+  `ImportEmulatorTests` covers the live path but hadn't been run when this was written.

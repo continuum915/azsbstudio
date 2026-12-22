@@ -37,6 +37,10 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
   through a temporary subscription (with an optional SQL filter) that's removed afterwards. A queue is best effort, by
   peeking, with a count of the messages it missed. Captures are kept on this computer until deleted, and can be
   searched, exported to JSON, or loaded into Routing & send.
+- Import: send the messages in an exported or captured file to any queue or topic, for example to replay a production
+  dead-letter queue on the emulator. "Import…" on an entity (or its right-click menu) picks the file, and the same dialog
+  as Move or copy picks the target, message IDs and property changes. Files keep everything the producer set, property
+  types and exact bodies included.
 - MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised
@@ -147,7 +151,8 @@ entities, and restart the container. `MassTransitEmulatorTests` send MassTransit
 message topics to both endpoints, and read a faulted message from an error queue and a dead-lettered one.
 `DeadLetterEmulatorTests` dead-letter 300 messages on a queue of their own and check edited and bulk resubmit,
 selected delete, search, export, resend and the live counts dashboard. `SessionEmulatorTests` create a session-enabled
-queue and subscription and check listing, locking, settling, state and purge. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+queue and subscription and check listing, locking, settling, state and purge. `ImportEmulatorTests` export from one queue
+and import into another. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
 
 ## Releasing
 

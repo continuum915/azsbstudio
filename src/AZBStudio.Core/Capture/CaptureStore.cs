@@ -101,6 +101,61 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
         }, cancellationToken);
     }
 
+    /// <summary>Reads any capture file, wherever it is, for importing. A line cut short by a crash counts as a problem.</summary>
+    internal static MessageFile ReadFile(string file, CancellationToken cancellationToken)
+    {
+        SavedInfo? info = null;
+        var messages = new List<ServiceBusMessageView>();
+        var problems = new List<string>();
+        var position = 0;
+        foreach (var line in ReadLines(file))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!line.StartsWith(MessagePrefix, StringComparison.Ordinal))
+            {
+                info ??= Parse(line)?.Capture;
+                continue;
+            }
+
+            position++;
+            if (TryRead(line) is { } message)
+            {
+                messages.Add(message with { SequenceNumber = position });
+            }
+            else
+            {
+                problems.Add($"Message {position}: the line is damaged or incomplete.");
+            }
+        }
+
+        if (info is null)
+        {
+            throw new InvalidDataException("It starts like a capture file, but its first line can't be read.");
+        }
+
+        var source = info.ToInfo(Guid.Empty);
+        return new MessageFile(Path.GetFileName(file), messages)
+        {
+            Source = source.Path,
+            SavedAt = source.StartedAt,
+            IsCapture = true,
+            Problems = problems,
+            IsOlderFormat = info.Version < 2,
+        };
+    }
+
+    private static ServiceBusMessageView? TryRead(string line)
+    {
+        try
+        {
+            return Parse(line)?.Message?.ToView();
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException)
+        {
+            return null;
+        }
+    }
+
     public async Task<ICaptureWriter> CreateAsync(CaptureInfo info, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(info);
@@ -292,9 +347,10 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
         public bool? SubscriptionRemoved { get; init; }
     }
 
-    private sealed record SavedInfo(Guid Id, bool Topic, string Name, string? Filter, DateTimeOffset StartedAt)
+    /// <summary>Version 1 had no number, and its messages lack reply-to, To and time to live.</summary>
+    private sealed record SavedInfo(Guid Id, bool Topic, string Name, string? Filter, DateTimeOffset StartedAt, int Version = 1)
     {
-        public static SavedInfo From(CaptureInfo info) => new(info.Id, info.IsTopic, info.Path.Name, info.Filter, info.StartedAt);
+        public static SavedInfo From(CaptureInfo info) => new(info.Id, info.IsTopic, info.Path.Name, info.Filter, info.StartedAt, Version: 2);
 
         public CaptureInfo ToInfo(Guid profileId) => new()
         {
@@ -320,6 +376,14 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
 
         public string? ContentType { get; init; }
 
+        public string? To { get; init; }
+
+        public string? ReplyTo { get; init; }
+
+        public string? ReplyToSessionId { get; init; }
+
+        public TimeSpan? TimeToLive { get; init; }
+
         public DateTimeOffset Enqueued { get; init; }
 
         public DateTimeOffset? ScheduledFor { get; init; }
@@ -328,7 +392,7 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
 
         public MessageState State { get; init; }
 
-        public Dictionary<string, SavedValue> Properties { get; init; } = [];
+        public Dictionary<string, TypedValue> Properties { get; init; } = [];
 
         public byte[] Body { get; init; } = [];
 
@@ -340,11 +404,15 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
             SessionId = m.SessionId,
             Subject = m.Subject,
             ContentType = m.ContentType,
+            To = m.To,
+            ReplyTo = m.ReplyTo,
+            ReplyToSessionId = m.ReplyToSessionId,
+            TimeToLive = m.TimeToLive,
             Enqueued = m.EnqueuedTime,
             ScheduledFor = m.ScheduledEnqueueTime,
             Deliveries = m.DeliveryCount,
             State = m.State,
-            Properties = m.ApplicationProperties.ToDictionary(p => p.Key, p => SavedValue.From(p.Value)),
+            Properties = m.ApplicationProperties.ToDictionary(p => p.Key, p => TypedValue.From(p.Value)),
             Body = m.Body.ToArray(),
         };
 
@@ -353,48 +421,10 @@ public sealed class JsonCaptureStore(string directory) : ICaptureStore
             Properties.ToDictionary(p => p.Key, p => p.Value.ToValue()), Body)
         {
             State = State,
-        };
-    }
-
-    /// <summary>An application property with its type, so a captured message can be sent again exactly as it was.</summary>
-    private sealed record SavedValue(string Type, string? Value)
-    {
-        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-
-        public static SavedValue From(object? value) => value switch
-        {
-            null => new("Null", null),
-            DateTimeOffset d => new(nameof(DateTimeOffset), d.ToString("O", Inv)),
-            DateTime d => new(nameof(DateTime), d.ToString("O", Inv)),
-            TimeSpan t => new(nameof(TimeSpan), t.ToString("c", Inv)),
-            double d => new(nameof(Double), d.ToString("R", Inv)),
-            float f => new(nameof(Single), f.ToString("R", Inv)),
-            byte[] b => new("Bytes", Convert.ToBase64String(b)),
-            _ => new(value.GetType().Name, Convert.ToString(value, Inv)),
-        };
-
-        public object? ToValue() => Value is null ? null : Type switch
-        {
-            nameof(Boolean) => bool.Parse(Value),
-            nameof(Byte) => byte.Parse(Value, Inv),
-            nameof(SByte) => sbyte.Parse(Value, Inv),
-            nameof(Int16) => short.Parse(Value, Inv),
-            nameof(UInt16) => ushort.Parse(Value, Inv),
-            nameof(Int32) => int.Parse(Value, Inv),
-            nameof(UInt32) => uint.Parse(Value, Inv),
-            nameof(Int64) => long.Parse(Value, Inv),
-            nameof(UInt64) => ulong.Parse(Value, Inv),
-            nameof(Single) => float.Parse(Value, Inv),
-            nameof(Double) => double.Parse(Value, Inv),
-            nameof(Decimal) => decimal.Parse(Value, Inv),
-            nameof(Char) when Value.Length == 1 => Value[0],
-            nameof(Guid) => Guid.Parse(Value),
-            nameof(DateTime) => DateTime.Parse(Value, Inv, DateTimeStyles.RoundtripKind),
-            nameof(DateTimeOffset) => DateTimeOffset.Parse(Value, Inv, DateTimeStyles.RoundtripKind),
-            nameof(TimeSpan) => TimeSpan.ParseExact(Value, "c", Inv),
-            nameof(Uri) => new Uri(Value, UriKind.RelativeOrAbsolute),
-            "Bytes" => Convert.FromBase64String(Value),
-            _ => Value,
+            To = To,
+            ReplyTo = ReplyTo,
+            ReplyToSessionId = ReplyToSessionId,
+            TimeToLive = TimeToLive,
         };
     }
 }

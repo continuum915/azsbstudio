@@ -35,6 +35,8 @@
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <Button Classes="btn sm" Content="Capture…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CaptureEntityCommand}" CommandParameter="{Binding Row}"
                   ToolTip.Tip="Record new messages as they're sent, without taking them from your consumers" />
+          <Button Classes="btn sm" Content="Import…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ImportMessagesCommand}" CommandParameter="{Binding Row}"
+                  ToolTip.Tip="Send the messages in an exported or captured file here, or to another queue or topic" />
           <Button Classes="btn sm" Content="Edit…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditEntityCommand}"
                   ToolTip.Tip="Change settings, forwarding and rules" />
           <Button Classes="btn sm danger" Content="Delete…" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).DeleteEntityCommand}" />

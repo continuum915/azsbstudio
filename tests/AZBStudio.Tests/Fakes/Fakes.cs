@@ -455,17 +455,25 @@ internal sealed class FakeMessageService : IMessageService
         return Task.FromResult(new TransferResult(moved.Count, [.. missing]));
     }
 
-    public Task<TransferResult> CopyAsync(EntityPath target, IReadOnlyList<ServiceBusMessageView> messages, TransferOptions options, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    /// <summary>Holds every copy until it completes, to look at one while it runs.</summary>
+    public Task? CopyGate { get; set; }
+
+    public async Task<TransferResult> CopyAsync(EntityPath target, IReadOnlyList<ServiceBusMessageView> messages, TransferOptions options, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
+        if (CopyGate is { } gate)
+        {
+            await gate;
+        }
+
         Copies.Add((target, messages, options));
         if (TransferError is { } error)
         {
-            return Task.FromResult(new TransferResult(0, [.. messages.Select(m => new TransferFailure(m.SequenceNumber, TransferProblem.SendFailed, error))], error));
+            return new TransferResult(0, [.. messages.Select(m => new TransferFailure(m.SequenceNumber, TransferProblem.SendFailed, error))], error);
         }
 
         Sent.AddRange(messages.Select(m => (target, MessageEdit.ToOutgoing(m, options))));
         progress?.Report(messages.Count);
-        return Task.FromResult(new TransferResult(messages.Count, []));
+        return new TransferResult(messages.Count, []);
     }
 
     /// <summary>Every deferred settle: what, how, whether through sessions, and with what options.</summary>

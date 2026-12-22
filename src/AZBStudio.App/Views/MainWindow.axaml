@@ -259,6 +259,17 @@
                   ToolTip.Tip="Add an existing queue, topic or subscription to the list" />
         </Grid>
       </Border>
+      <Border Classes="banner" Classes.error="{Binding ImportFailed}" Classes.mt="{Binding !ImportFailed}" IsVisible="{Binding HasImportStatus}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <TextBlock Text="{Binding ImportStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <Button Classes="btn sm" Content="Stop" Command="{Binding StopImportCommand}" IsVisible="{Binding IsImporting}" ToolTip.Tip="Stop after the messages being sent now" />
+            <Button Classes="btn sm" Content="{Binding ImportRestLabel}" Command="{Binding ImportRestCommand}" IsVisible="{Binding HasImportRest}"
+                    ToolTip.Tip="Try again with only the messages that weren't sent" />
+            <Button Classes="btn ghost sm" Content="Dismiss" Command="{Binding DismissImportCommand}" IsVisible="{Binding IsImportDone}" />
+          </StackPanel>
+        </Grid>
+      </Border>
       <Border Classes="banner emu" IsVisible="{Binding IsEmulatorConnected}">
         <WrapPanel ItemSpacing="10" LineSpacing="6">
           <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
@@ -409,6 +420,8 @@
                 <MenuItem Header="Send…" Command="{Binding SendToCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Capture new messages…" Command="{Binding CaptureEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
+                          IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
+                <MenuItem Header="Import messages…" Command="{Binding ImportMessagesCommand}" CommandParameter="{Binding Browser.SelectedRow}"
                           IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <Separator IsVisible="{Binding !Browser.SelectedRow.IsRemoved, FallbackValue=False}" />
                 <MenuItem Header="Edit…" Command="{Binding EditEntityCommand}" CommandParameter="{Binding Browser.SelectedRow}"
