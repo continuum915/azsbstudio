@@ -1,0 +1,57 @@
+name: Package
+
+# Builds the installer for one system and proves that an older version updates to it.
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      rid:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ inputs.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      RID: ${{ inputs.rid }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Install packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools xvfb
+      - name: Get the last release, to make a small update from it
+        if: github.ref_type == 'tag'
+        env:
+          VPK_TOKEN: ${{ github.token }}
+        run: |
+          dotnet tool restore
+          dotnet vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel "$CHANNEL" --outputDir packages
+      - name: Pack
+        run: packaging/pack.sh "$VERSION" "$RID" packages
+      - name: Install an older version and update it
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} packaging/test-update.sh "$VERSION" "$RID" packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AZBStudio-${{ inputs.channel }}
+          path: packages
+          if-no-files-found: error
+          retention-days: 14

@@ -67,6 +67,24 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 
 Package versions live in `Directory.Packages.props`.
 
+## Install
+
+Installers are on the [releases page](https://github.com/continuum915/azsbstudio/releases). .NET is included.
+
+| System | File |
+| --- | --- |
+| Windows (x64) | `AZBStudio-win-Setup.exe` installs for your account without admin rights. `AZBStudio-win-Portable.zip` runs from any folder. |
+| Linux (x64) | `AZBStudio.AppImage`: make it executable and run it |
+| macOS (Apple silicon) | `AZBStudio-osx-Setup.pkg`, or `AZBStudio-osx-Portable.zip` |
+
+The installers aren't code-signed yet. Windows SmartScreen shows "Windows protected your PC": choose More info, then
+Run anyway. macOS blocks the first launch until you allow it in System Settings, Privacy & Security.
+
+An installed copy looks for a new version on GitHub when it opens and every six hours, downloads it, and offers "Restart
+to update" in the status bar. Otherwise it's installed the next time you open the app. Click the version number there to
+check by hand or turn the automatic checks off. `AZBStudio --update` updates without opening a window. Uninstalling
+keeps your profiles and settings.
+
 ## Build and run
 
 Requires the .NET 10 SDK.
@@ -135,6 +153,16 @@ message topics to both endpoints, and read a faulted message from an error queue
 selected delete, search, export, resend and the live counts dashboard. `SessionEmulatorTests` create a session-enabled
 queue and subscription and check listing, locking, settling, state and purge. `ImportEmulatorTests` export from one queue
 and import into another. Without `AZBSTUDIO_EMULATOR=1` they are skipped.
+
+## Releasing
+
+1. Push a tag with the new version, such as `v1.2.0` (or `v1.2.0-beta.1` for a pre-release, which isn't offered as an update).
+2. The Release workflow builds each installer, installs an older version, updates it to the new one, and puts the
+   files in a draft release. macOS is added when its machine is done.
+3. Check the draft and its notes, then publish it. That's when installed copies start to see it.
+
+`packaging/pack.sh 1.2.0 win-x64 out` makes the same installer on your own computer, on the system it's for. To try an
+update without a release, set `AZBSTUDIO_UPDATE_SOURCE` to that output folder and open an older installed version.
 
 Design decisions are recorded in [docs/decisions.md](docs/decisions.md).
 

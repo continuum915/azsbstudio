@@ -1,0 +1,110 @@
+name: Release
+
+# Pushing a tag such as v1.2.0 drafts a release with the installers. Nobody gets it until the draft is published.
+# Pull requests that touch packaging build and test the same installers without releasing them.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/package.yml'
+      - '.github/workflows/release.yml'
+      - 'packaging/**'
+      - 'Directory.*.props'
+      - 'global.json'
+      - 'src/AZBStudio.App/AZBStudio.App.csproj'
+      - 'src/AZBStudio.App/AppUpdater.cs'
+      - 'src/AZBStudio.App/Program.cs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=0.0.$((GITHUB_RUN_NUMBER + 1))
+          fi
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$version isn't a version such as 1.2.0 or 1.2.0-beta.1"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with: { os: windows-latest, rid: win-x64, channel: win, version: '${{ needs.version.outputs.version }}' }
+
+  linux:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with: { os: ubuntu-latest, rid: linux-x64, channel: linux, version: '${{ needs.version.outputs.version }}' }
+
+  macos:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with: { os: macos-latest, rid: osx-arm64, channel: osx, version: '${{ needs.version.outputs.version }}' }
+
+  draft:
+    name: Draft the release
+    needs: [version, windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VPK_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Create the draft and add the Windows and Linux installers
+        run: |
+          prerelease=()
+          if [[ $VERSION == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "AZBStudio $VERSION" "${prerelease[@]}"
+          dotnet tool restore
+          for channel in win linux; do
+            dotnet vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel "$channel" \
+              --outputDir "packages/AZBStudio-$channel" --tag "$GITHUB_REF_NAME" --merge
+          done
+
+  # On its own, so that a wait for a macOS machine doesn't hold up the others.
+  draft-macos:
+    name: Add macOS to the release
+    needs: [macos, draft]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VPK_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: AZBStudio-osx
+          path: packages
+      - run: |
+          dotnet tool restore
+          dotnet vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel osx \
+            --outputDir packages --tag "$GITHUB_REF_NAME" --merge

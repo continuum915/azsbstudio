@@ -450,6 +450,25 @@ so later changes can tell what they would be undoing.
   never written, parse errors (which quote their input) are logged without their text, and everything goes through
   `LogRedactor` as a second line of defence. Entity names, the namespace host and profile names are in it.
 
+## Installers and updates
+
+- **Velopack** makes the installers and the updates, for all three systems from one tool. MSIX is Windows only and needs
+  a signing certificate to install at all; separate installers per system would each need their own updater.
+- **.NET is included** (self-contained), so nothing has to be installed first. Not trimmed: the Azure SDK, Avalonia and
+  dependency injection use reflection. Compiled ahead of time (ReadyToRun) for a quicker start.
+- **x64 for Windows and Linux, Apple silicon for macOS.** Windows on Arm runs the x64 build.
+- **Installed for the current user,** in `%LocalAppData%\AZBStudio` on Windows, so updating never asks for admin rights.
+  Profiles are in `%AppData%\AZBStudio`, which the uninstaller leaves alone.
+- **Downloaded on its own, installed when asked** or the next time the app opens. A restart in the middle of a move or
+  purge could leave messages half done, so it's refused while one runs, and it closes the window the usual way, which
+  stops captures first. It's also refused while another copy is open, because installing replaces the files that copy
+  runs from.
+- **A tag drafts a release; a person publishes it.** Installed copies can't see a draft, so nothing reaches anyone
+  before it has been looked at.
+- **Every package is installed over an older version before it's released,** on each system, by `packaging/test-update.sh`.
+- **macOS is added to the draft separately,** so a shortage of macOS machines doesn't hold up the others.
+- **Not code-signed yet.** It needs a paid certificate for Windows and an Apple developer account for macOS.
+
 ## Importing messages from a file
 
 - **Import is a copy whose source is a file.** It uses the Move or copy dialog and `CopyAsync`, so targets, message IDs,

@@ -289,11 +289,11 @@ public sealed class ImportTests : IDisposable
 
     // ---- The run ----
 
-    private async Task<MainWindowViewModel> ConnectedAsync(ConnectionProfile? profile = null)
+    private async Task<MainWindowViewModel> ConnectedAsync(ConnectionProfile? profile = null, UpdateViewModel? updates = null)
     {
         var vm = new MainWindowViewModel(
             new FakeProfileStore(profile ?? new EmulatorProfile { Name = "Local" }), new InMemorySecretStore(), _connections, _dialogs,
-            new SqliteEntityCache(id => _dir.File($"{id:N}.db")));
+            new SqliteEntityCache(id => _dir.File($"{id:N}.db")), updates: updates);
         await vm.LoadProfilesCommand.ExecuteAsync(null);
         return vm;
     }
@@ -320,6 +320,34 @@ public sealed class ImportTests : IDisposable
 
         vm.DismissImportCommand.Execute(null);
         Assert.False(vm.HasImportStatus);
+    }
+
+    [Fact]
+    public async Task A_running_import_shows_progress_and_holds_off_an_update_restart()
+    {
+        using var updates = new UpdateViewModel(new UpdateTests.FakeUpdater(), checkAutomatically: false, _ => { });
+        var vm = await ConnectedAsync(updates: updates);
+        await PickAsync(2);
+        _dialogs.OnMoveMessages = d => d.SaveCommand.Execute(null);
+        var gate = new TaskCompletionSource();
+        _connections.Messages.CopyGate = gate.Task;
+        Assert.False(updates.IsAppBusy!());
+
+        var run = vm.ImportMessagesCommand.ExecuteAsync(vm.Browser.Find(Orders));
+        for (var i = 0; i < 500 && !vm.IsImporting; i++)
+        {
+            await Task.Delay(10, Ct);
+        }
+
+        Assert.True(vm.IsImporting);
+        Assert.True(updates.IsAppBusy());
+        Assert.Equal("Importing to orders… 0 of 2", vm.ImportStatus);
+        Assert.False(vm.ImportMessagesCommand.CanExecute(vm.Browser.Find(Orders)));
+
+        gate.SetResult();
+        await run;
+        Assert.False(updates.IsAppBusy());
+        Assert.Equal("Imported to orders: 2 messages.", vm.ImportStatus);
     }
 
     [Fact]
