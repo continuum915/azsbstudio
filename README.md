@@ -33,6 +33,10 @@ as a first-class target alongside Azure namespaces, and stays responsive on name
 - Scheduled messages: "Send later" in the send panel (`+10m`, `14:30`, `tomorrow 09:00` or a date), and a Scheduled
   tab on queues and topics to list, cancel (checked, all, or by sequence number), reschedule, or edit and send a copy.
   Service Bus can't list a topic's scheduled messages, so a topic shows the ones scheduled from AZBStudio.
+- Capture: record messages as they're sent, without taking them from their consumers. A topic is recorded completely
+  through a temporary subscription (with an optional SQL filter) that's removed afterwards. A queue is best effort, by
+  peeking, with a count of the messages it missed. Captures are kept on this computer until deleted, and can be
+  searched, exported to JSON, or loaded into Routing & send.
 - MassTransit support: send in MassTransit mode (type the payload, the envelope is added), pick message types found in
   peeked messages, topic names or a contracts DLL (read as metadata only, never run), and peek MassTransit messages
   with their type, fault and payload unwrapped. Endpoint subscriptions and `_error` / `_skipped` queues are recognised

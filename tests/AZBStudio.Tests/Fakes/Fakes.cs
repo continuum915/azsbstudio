@@ -285,6 +285,11 @@ internal sealed class FakeMessageService : IMessageService
 
     public Exception? SendError { get; set; }
 
+    /// <summary>Replaces the reader a capture opens; by default it reads <see cref="Store"/>.</summary>
+    public Func<EntityPath, IMessageReader>? Reader { get; set; }
+
+    public IMessageReader OpenReader(EntityPath path) => Reader?.Invoke(path) ?? new PerCallMessageReader(this, path);
+
     public List<ServiceBusMessageView> Queue(EntityPath path, SubQueue subQueue = SubQueue.None)
     {
         if (!Store.TryGetValue((path, subQueue), out var list))

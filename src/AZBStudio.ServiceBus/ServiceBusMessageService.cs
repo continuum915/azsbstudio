@@ -515,6 +515,9 @@ public sealed partial class ServiceBusMessageService(ServiceBusClient client) : 
         return total;
     }
 
+    public IMessageReader OpenReader(EntityPath path) =>
+        new ServiceBusMessageReader(CreateReceiver(path, Core.Messaging.SubQueue.None, SdkReceiveMode.PeekLock));
+
     public async ValueTask DisposeAsync()
     {
         foreach (var lease in _locked.Values.Select(v => v.Lease).Distinct())

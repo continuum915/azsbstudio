@@ -103,4 +103,10 @@ public interface IMessageService : IAsyncDisposable
     /// stay, because receiving never returns them.
     /// </summary>
     Task<long> PurgeAsync(EntityPath path, SubQueue subQueue, IProgress<long>? progress = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens a reader that keeps its link between calls, for reading the same entity over and over (a capture).
+    /// By default each call goes through this service's own methods.
+    /// </summary>
+    IMessageReader OpenReader(EntityPath path) => new PerCallMessageReader(this, path);
 }

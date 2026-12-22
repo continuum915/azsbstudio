@@ -271,6 +271,37 @@ so later changes can tell what they would be undoing.
 - **Still one flat, virtualized list underneath**: groups are rows with an indent, so scrolling stays as fast as before.
   Tree is the default for every profile; "Flat list" gives back the old list, and the choice is saved per profile.
 
+## Capture
+
+- **Topics are recorded through a temporary subscription** (`azbstudio-capture-…`), which gets its own copy of every
+  message, so other subscriptions aren't affected. It needs Manage permission, so it's off on read-only profiles. Its
+  messages do count towards the topic's size until they're read, which is why they're read straight away.
+- **The subscription can't outlive the capture for long.** Stopping, switching profile and closing the window all
+  delete it. If the app is killed, Azure deletes it after 10 minutes idle (peeks and receives count as use, even empty
+  ones), and its messages expire after an hour. The emulator ignores the idle setting (found in live testing), so the
+  capture file also names the subscription and the app removes a leftover the next time it connects, unless another
+  running copy of the app is still recording to that file. It's never written to the emulator's Config.json.
+- **Saved, then completed.** A crash part-way repeats a message rather than losing it. Stop lets the current receive
+  finish, then peeks what's left before deleting the subscription. (A receive isn't enough: the emulator can pause for
+  seconds and return nothing while messages wait.)
+- **Queues are best effort**, because Service Bus has no way to copy a queue's messages. The queue is peeked from the
+  last sequence number seen (twice a second by default). Nothing is locked and no delivery count changes. Peek also
+  returns messages a consumer has locked, so only those consumed between two checks are missed.
+- **Missed messages are counted.** Sequence numbers in a queue have no gaps, so a jump tells how many went by. It's
+  shown as "about", since a cancelled scheduled message leaves a gap too, and a miss only shows once a newer message
+  is seen.
+- **Partitioned queues are refused.** Each partition numbers its messages separately, so following one number would
+  skip messages without any sign of it. Queues that forward are refused as well, with the target to capture instead.
+- **A queue capture starts at the end of the queue**, found by halving the range of sequence numbers with single-message
+  peeks, so a long backlog isn't read first.
+- **A dropped connection is retried**, up to 30 seconds apart. If the temporary subscription is gone by then (a laptop
+  that slept), it's added again and the capture notes the period it has nothing for.
+- **Captures are saved on this computer**, one JSON-lines file each under `captures/` in the app-data folder, written
+  as messages arrive. The point is to have a record when something goes wrong, so it has to survive a crash. Files hold
+  full message bodies, are readable only by the user on macOS and Linux, and stay until the capture or its profile is
+  deleted. Properties keep their types.
+- **Limits:** 20,000 messages or 256 MB per capture; then it stops and says so.
+
 ## Send templates: defaults and placeholders
 
 - **One default template per entity, applied automatically.** Marking a saved template "default" makes the send panel
