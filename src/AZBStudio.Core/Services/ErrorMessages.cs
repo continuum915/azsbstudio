@@ -8,6 +8,11 @@ public static class ErrorMessages
     public static string Describe(Exception exception, ConnectionProfile? profile)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        if (exception is SessionException)
+        {
+            return exception.Message; // Already one sentence, and a session ID in it could look like an error code below.
+        }
+
         var all = Flatten(exception);
 
         if (all.Contains("Connection refused", StringComparison.OrdinalIgnoreCase)
@@ -22,6 +27,11 @@ public static class ErrorMessages
             || all.Contains("Name or service not known", StringComparison.OrdinalIgnoreCase))
         {
             return "The namespace host name could not be found. Check the profile's endpoint.";
+        }
+
+        if (all.Contains("SessionId was not set", StringComparison.OrdinalIgnoreCase))
+        {
+            return "This entity requires sessions, so every message sent to it needs a Session ID.";
         }
 
         if (all.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase) || all.Contains("401", StringComparison.Ordinal))

@@ -65,6 +65,10 @@ public sealed partial class MessageRowViewModel(ServiceBusMessageView message) :
         ? "scheduled " + at.ToLocalTime().ToString(at.ToLocalTime().Date == DateTime.Today ? "HH:mm" : "yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
         : string.Empty;
 
+    public string? SessionId => Message.SessionId;
+
+    public bool HasSession => !string.IsNullOrEmpty(Message.SessionId);
+
     /// <summary>Peek-locked by this app (received, not yet settled).</summary>
     public bool IsLocked => Message.LockToken is not null;
 
@@ -119,6 +123,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private MessageFilter _filter = MessageFilter.Empty;
     private CancellationTokenSource? _operation;
 
+    /// <summary>Where the next "load more" reads from; past the last row shown when a session is picked.</summary>
+    private long _nextPeek;
+
     public MessagesViewModel(
         EntityPath path,
         SubQueue subQueue,
@@ -132,7 +139,8 @@ public sealed partial class MessagesViewModel : ViewModelBase
         Action<ServiceBusMessageView>? editAndSend = null,
         Func<EntityPath, bool>? duplicateDetection = null,
         Func<EntityRuntimeCounts?>? counts = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        bool requiresSession = false)
     {
         _catalog = massTransit;
         _useAsTemplate = useAsTemplate;
@@ -148,11 +156,39 @@ public sealed partial class MessagesViewModel : ViewModelBase
         _dialogs = dialogs;
         _changed = changed;
         SendTarget = path.Kind == EntityKind.Subscription ? EntityPath.TopicPath(path.Topic!) : path;
+
+        // Dead-letter queues have no sessions, even when their entity does.
+        if (requiresSession && subQueue == SubQueue.None)
+        {
+            Sessions = new SessionsViewModel(path, messages?.Sessions, profile, dialogs, _time,
+                action => RunAsync(action, CancellationToken.None, keepStatus: false, stoppable: false),
+                text => Status = text);
+            Sessions.SelectionChanged += (_, _) =>
+            {
+                OnPropertyChanged(nameof(EmptyText));
+                if (PeekCommand.CanExecute(null))
+                {
+                    _ = PeekCommand.ExecuteAsync(null);
+                }
+            };
+            Sessions.LockEnded += (_, _) => UnlockRows();
+        }
     }
 
     public EntityPath Path { get; }
 
     public SubQueue SubQueue { get; }
+
+    /// <summary>The session bar; null unless this is the main queue of an entity that requires sessions.</summary>
+    public SessionsViewModel? Sessions { get; }
+
+    public bool HasSessions => Sessions is not null && IsNotForwarded;
+
+    public string ReceiveLabel => HasSessions ? "Lock session and receive" : "Receive and lock";
+
+    public string ReceiveTip => HasSessions
+        ? "Lock the picked session (or, with none picked, the one you hold and then the next one with messages) and receive up to 10 of its messages, so you can complete, abandon or dead-letter them. Other consumers can't use the session meanwhile."
+        : "Lock up to 10 messages so you can complete, abandon or dead-letter them";
 
     /// <summary>Where resubmit and resend go: the entity, or a subscription's topic.</summary>
     public EntityPath SendTarget { get; }
@@ -258,7 +294,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     public bool HasRows => _all.Count > 0;
 
-    public string EmptyText => IsDeadLetter ? "No dead-lettered messages." : "No active messages.";
+    public string EmptyText => IsDeadLetter ? "No dead-lettered messages."
+        : Sessions?.SelectedId is { } session ? $"No messages in session {session}."
+        : "No active messages.";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PeekCommand), nameof(LoadMoreCommand), nameof(ReceiveCommand), nameof(PurgeCommand), nameof(ResubmitCommand),
@@ -319,7 +357,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
 
             var counts = _counts?.Invoke();
-            long? total = counts is null ? null : IsDeadLetter ? counts.DeadLetter : counts.Active;
+            long? total = counts is null || Sessions?.SelectedId is not null ? null : IsDeadLetter ? counts.DeadLetter : counts.Active;
             var loaded = _all.Count;
             if (!HasMore)
             {
@@ -444,8 +482,14 @@ public sealed partial class MessagesViewModel : ViewModelBase
             var read = await PeekManyAsync(null, size, token).ConfigureAwait(true);
             Replace(read.Messages);
             HasMore = read.Full;
+            _nextPeek = read.Next;
+            if (Sessions is not null)
+            {
+                await Sessions.RefreshListAsync(read.Messages.Select(m => m.SessionId), token).ConfigureAwait(true);
+            }
+
             Status = null;
-        }, cancellationToken, busyText: "Loading messages…", stoppable: size > ScanPage).ConfigureAwait(true);
+        }, cancellationToken, busyText: "Loading messages…", stoppable: size > ScanPage || Sessions?.SelectedId is not null).ConfigureAwait(true);
     }
 
     [RelayCommand(CanExecute = nameof(CanRead))]
@@ -473,7 +517,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
         var size = BatchSize;
         await RunAsync(async token =>
         {
-            var from = _all.Max(m => m.SequenceNumber) + 1;
+            var from = Math.Max(_all.Max(m => m.SequenceNumber) + 1, _nextPeek);
             var read = await PeekManyAsync(from, size, token).ConfigureAwait(true);
             var known = _all.Select(m => m.SequenceNumber).ToHashSet();
             var added = new List<MessageRowViewModel>(read.Messages.Count);
@@ -488,8 +532,9 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
 
             HasMore = read.Full;
+            _nextPeek = read.Next;
             Append(added);
-        }, cancellationToken, keepStatus: true, stoppable: size > ScanPage).ConfigureAwait(true);
+        }, cancellationToken, keepStatus: true, stoppable: size > ScanPage || Sessions?.SelectedId is not null).ConfigureAwait(true);
     }
 
     /// <summary>Peeks everything (up to <see cref="MaxScan"/>) so the filter covers the whole queue.</summary>
@@ -513,6 +558,12 @@ public sealed partial class MessagesViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanChange))]
     private async Task ReceiveAsync(CancellationToken cancellationToken)
     {
+        if (Sessions is not null)
+        {
+            await ReceiveSessionAsync(Sessions, cancellationToken).ConfigureAwait(true);
+            return;
+        }
+
         await RunAsync(async () =>
         {
             var received = await _messages!.ReceiveAsync(Path, SubQueue, ReceiveMode.PeekLock, 10, TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(true);
@@ -523,6 +574,38 @@ public sealed partial class MessagesViewModel : ViewModelBase
                 ? "Nothing to receive."
                 : $"Locked {received.Count} {Plural(received.Count, "message")}. Complete, abandon or dead-letter each before the lock expires.";
         }, busyText: "Receiving…").ConfigureAwait(true);
+    }
+
+    private Task ReceiveSessionAsync(SessionsViewModel sessions, CancellationToken cancellationToken) => RunAsync(async token =>
+    {
+        var picked = sessions.SelectedId;
+        var received = await sessions.ReceiveAsync(10, TimeSpan.FromSeconds(3), token).ConfigureAwait(true);
+        if (received is null or { Count: 0 })
+        {
+            Status = picked is not null
+                ? $"Session {picked} has nothing to receive."
+                : "No session has messages to receive, or other consumers hold the ones that do.";
+            return; // The list may still hold peeked messages worth keeping.
+        }
+
+        _catalog?.Record(Path, received);
+        Replace(received);
+        HasMore = false;
+        Status = $"Locked session {sessions.Held?.SessionId} and received {received.Count} {Plural(received.Count, "message")}. Complete, abandon or dead-letter each before the lock expires.";
+    }, cancellationToken, busyText: "Locking a session…", stoppable: false);
+
+    /// <summary>Shows received messages as ordinary ones once the session they were locked with is let go.</summary>
+    private void UnlockRows()
+    {
+        if (!_all.Any(r => r.IsLocked))
+        {
+            return;
+        }
+
+        var readAt = PeekedAt;
+        Replace([.. _all.Select(r => r.Message with { LockToken = null })]);
+        HasMore = false;
+        PeekedAt = readAt;
     }
 
     [RelayCommand]
@@ -551,7 +634,12 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
         await RunAsync(async () =>
         {
-            await _messages!.SettleAsync(row.Message, action).ConfigureAwait(true);
+            await (Sessions switch
+            {
+                null => _messages!.SettleAsync(row.Message, action),
+                { Held: { } held } => held.SettleAsync(row.Message, action),
+                _ => throw SessionException.LockLost(row.Message.SessionId ?? string.Empty),
+            }).ConfigureAwait(true);
             Remove(row);
             Status = action switch
             {
@@ -791,11 +879,16 @@ public sealed partial class MessagesViewModel : ViewModelBase
     {
         var typed = _profile is AzureProfile ? Path.Name : null;
         var counts = _counts?.Invoke();
-        var known = IsDeadLetter ? counts?.DeadLetter : counts?.Active;
+        var session = Sessions?.SelectedId;
+        var known = session is not null ? null : IsDeadLetter ? counts?.DeadLetter : counts?.Active;
         var about = known is > 0 ? $"every message (about {known:N0})" : "every message";
+        var where = session is not null ? $"session {session} of {Where}" : Where;
+        var sessionNote = Sessions is null ? string.Empty
+            : session is not null ? " Its session state is kept."
+            : " Sessions another consumer holds are skipped, and session state is kept.";
         if (!await ConfirmAsync(
-                IsDeadLetter ? $"Purge dead letters of {Path.Name}?" : $"Purge {Path.Name}?",
-                $"Deletes {about} in {Where} on {ProfileName}. This can't be undone. You can stop part-way; what's already deleted stays deleted.",
+                IsDeadLetter ? $"Purge dead letters of {Path.Name}?" : session is not null ? $"Purge session {session}?" : $"Purge {Path.Name}?",
+                $"Deletes {about} in {where} on {ProfileName}.{sessionNote} This can't be undone. You can stop part-way; what's already deleted stays deleted.",
                 "Purge",
                 typed).ConfigureAwait(true))
         {
@@ -816,16 +909,37 @@ public sealed partial class MessagesViewModel : ViewModelBase
             });
             try
             {
-                var total = await _messages!.PurgeAsync(Path, SubQueue, progress, token).ConfigureAwait(true);
-                finished = true;
-                Replace([]);
-                Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.";
+                if (Sessions is not null)
+                {
+                    await Sessions.ReleaseForPurgeAsync().ConfigureAwait(true);
+                    var result = await Sessions.PurgeAsync(progress, token).ConfigureAwait(true);
+                    finished = true;
+                    var left = await PeekManyAsync(null, BatchSize, token).ConfigureAwait(true);
+                    Replace(left.Messages);
+                    HasMore = left.Full;
+                    _nextPeek = left.Next;
+                    Status = $"Purged {result.Deleted:N0} {Plural(result.Deleted, "message")} from {where}."
+                        + (result.SessionsInUse == 0 ? string.Empty
+                            : session is not null ? " Another consumer holds this session, so it was left alone."
+                            : $" {result.SessionsInUse:N0} {Plural(result.SessionsInUse, "session")} held by other consumers {(result.SessionsInUse == 1 ? "was" : "were")} skipped.");
+                    StatusIsError = result.SessionsInUse > 0;
+                }
+                else
+                {
+                    var total = await _messages!.PurgeAsync(Path, SubQueue, progress, token).ConfigureAwait(true);
+                    finished = true;
+                    Replace([]);
+                    Status = $"Purged {total:N0} {Plural(total, "message")} from {Where}.";
+                }
             }
             catch (OperationCanceledException)
             {
                 finished = true;
+                var left = await PeekManyAsync(null, BatchSize, CancellationToken.None).ConfigureAwait(true);
+                Replace(left.Messages);
+                HasMore = left.Full;
+                _nextPeek = left.Next;
                 Status = $"Purge stopped after {deleted:N0} {Plural(deleted, "message")}.";
-                Replace(await _messages!.PeekAsync(Path, SubQueue, null, BatchSize, CancellationToken.None).ConfigureAwait(true));
             }
 
             await NotifyChangedAsync().ConfigureAwait(true);
@@ -900,21 +1014,34 @@ public sealed partial class MessagesViewModel : ViewModelBase
 
     /// <summary>
     /// Peeks up to <paramref name="count"/> messages from <paramref name="from"/>, in pages, since one peek can return
-    /// fewer than asked. <c>Full</c> means the count was reached, so there may be more.
+    /// fewer than asked. <c>Full</c> means the count was reached, so there may be more, from <c>Next</c>. With a session picked, reads on
+    /// past other sessions' messages: peeking one session alone would mean locking it.
     /// </summary>
-    private async Task<(List<ServiceBusMessageView> Messages, bool Full)> PeekManyAsync(long? from, int count, CancellationToken cancellationToken)
+    private async Task<(List<ServiceBusMessageView> Messages, bool Full, long Next)> PeekManyAsync(long? from, int count, CancellationToken cancellationToken)
     {
+        var session = Sessions?.SelectedId;
+        var looked = 0;
         var all = new List<ServiceBusMessageView>(Math.Min(count, ScanPage));
         while (all.Count < count)
         {
-            var page = await _messages!.PeekAsync(Path, SubQueue, from, Math.Min(ScanPage, count - all.Count), cancellationToken).ConfigureAwait(true);
+            var page = await _messages!.PeekAsync(Path, SubQueue, from, session is null ? Math.Min(ScanPage, count - all.Count) : ScanPage, cancellationToken).ConfigureAwait(true);
             if (page.Count == 0)
             {
                 break;
             }
 
-            all.AddRange(page);
             _catalog?.Record(Path, page);
+            if (session is not null)
+            {
+                looked += page.Count;
+                var wanted = page.Where(m => m.SessionId == session).Take(count - all.Count).ToList();
+                all.AddRange(wanted);
+                from = (all.Count >= count ? wanted[^1].SequenceNumber : page.Max(m => m.SequenceNumber)) + 1;
+                Status = $"Loading messages… {all.Count:N0} in session {session}, {looked:N0} looked at";
+                continue;
+            }
+
+            all.AddRange(page);
             from = page.Max(m => m.SequenceNumber) + 1;
             if (count > ScanPage)
             {
@@ -922,28 +1049,29 @@ public sealed partial class MessagesViewModel : ViewModelBase
             }
         }
 
-        if (count > ScanPage && Status?.StartsWith("Loading messages…", StringComparison.Ordinal) == true)
+        if ((count > ScanPage || session is not null) && Status?.StartsWith("Loading messages…", StringComparison.Ordinal) == true)
         {
             Status = null;
         }
 
-        return (all, all.Count >= count);
+        return (all, all.Count >= count, from ?? 0);
     }
 
     /// <summary>Peeks from the start in pages until the end or <see cref="MaxScan"/>.</summary>
     private async Task<(List<ServiceBusMessageView> Messages, bool Truncated)> ScanAsync(Action<int> progress, CancellationToken cancellationToken)
     {
         var all = new List<ServiceBusMessageView>();
+        var session = Sessions?.SelectedId;
         long? from = null;
         while (all.Count < MaxScan)
         {
-            var page = await _messages!.PeekAsync(Path, SubQueue, from, Math.Min(ScanPage, MaxScan - all.Count), cancellationToken).ConfigureAwait(true);
+            var page = await _messages!.PeekAsync(Path, SubQueue, from, session is null ? Math.Min(ScanPage, MaxScan - all.Count) : ScanPage, cancellationToken).ConfigureAwait(true);
             if (page.Count == 0)
             {
                 return (all, false);
             }
 
-            all.AddRange(page);
+            all.AddRange(session is null ? page : page.Where(m => m.SessionId == session).Take(MaxScan - all.Count));
             _catalog?.Record(Path, page);
             progress(all.Count);
             from = page.Max(m => m.SequenceNumber) + 1;
@@ -1023,6 +1151,7 @@ public sealed partial class MessagesViewModel : ViewModelBase
     private void Replace(IReadOnlyList<ServiceBusMessageView> page)
     {
         PeekedAt = DateTimeOffset.Now;
+        _nextPeek = 0;
         foreach (var m in _all)
         {
             m.PropertyChanged -= OnRowChanged;

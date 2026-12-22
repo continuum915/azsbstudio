@@ -16,6 +16,8 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
 {
     private readonly ConcurrentDictionary<string, (ReceiverLease Lease, ServiceBusReceivedMessage Message)> _locked = new(StringComparer.Ordinal);
 
+    public ISessionService Sessions { get; } = new ServiceBusSessionService(client);
+
     public async Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(
         EntityPath path,
         Core.Messaging.SubQueue subQueue,
@@ -89,21 +91,7 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
         var (lease, received) = entry;
         try
         {
-            switch (action)
-            {
-                case SettleAction.Complete:
-                    await lease.Receiver.CompleteMessageAsync(received, cancellationToken).ConfigureAwait(false);
-                    break;
-                case SettleAction.Abandon:
-                    await lease.Receiver.AbandonMessageAsync(received, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    break;
-                case SettleAction.DeadLetter:
-                    await lease.Receiver.DeadLetterMessageAsync(received, "ManualDeadLetter", "Dead-lettered from AZBStudio", cancellationToken).ConfigureAwait(false);
-                    break;
-                case SettleAction.Defer:
-                    await lease.Receiver.DeferMessageAsync(received, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    break;
-            }
+            await SettleAsync(lease.Receiver, received, action, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -113,6 +101,15 @@ public sealed class ServiceBusMessageService(ServiceBusClient client) : IMessage
             }
         }
     }
+
+    internal static Task SettleAsync(ServiceBusReceiver receiver, ServiceBusReceivedMessage message, SettleAction action, CancellationToken cancellationToken) => action switch
+    {
+        SettleAction.Complete => receiver.CompleteMessageAsync(message, cancellationToken),
+        SettleAction.Abandon => receiver.AbandonMessageAsync(message, cancellationToken: cancellationToken),
+        SettleAction.DeadLetter => receiver.DeadLetterMessageAsync(message, "ManualDeadLetter", "Dead-lettered from AZBStudio", cancellationToken),
+        SettleAction.Defer => receiver.DeferMessageAsync(message, cancellationToken: cancellationToken),
+        _ => throw new ArgumentOutOfRangeException(nameof(action)),
+    };
 
     public async Task SendAsync(EntityPath path, IReadOnlyList<OutgoingMessage> messages, CancellationToken cancellationToken = default)
     {

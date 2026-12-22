@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AZBStudio.Core.ViewModels"
+             x:Class="AZBStudio.App.Views.SessionBar"
+             x:DataType="vm:MessagesViewModel">
+  <!-- Shown over the message list of a queue or subscription that requires sessions. -->
+  <Border Classes="card" Padding="14,10">
+    <StackPanel Spacing="8" IsEnabled="{Binding !IsBusy}">
+      <WrapPanel ItemSpacing="8" LineSpacing="6">
+        <TextBlock Text="Session" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <ComboBox ItemsSource="{Binding Sessions.Options}" SelectedItem="{Binding Sessions.Selected}" MinWidth="220" MaxWidth="420"
+                  ToolTip.Tip="Show one session's messages. Looking doesn't lock it.">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:SessionOption">
+              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Classes="btn sm" Content="Enter ID…" Command="{Binding Sessions.EnterIdCommand}" VerticalAlignment="Center"
+                ToolTip.Tip="Open a session that isn't in the list" />
+        <Button Classes="btn sm" Content="{Binding Sessions.StateToggleText}" Command="{Binding Sessions.ToggleStateCommand}" VerticalAlignment="Center"
+                ToolTip.Tip="The data consumers store with a session" />
+        <TextBlock Classes="muted small" Text="{Binding Sessions.ListText}" VerticalAlignment="Center" TextWrapping="Wrap"
+                   ToolTip.Tip="Sessions with messages or stored state. Peek lists them again." />
+      </WrapPanel>
+
+      <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding Sessions.IsHolding}">
+        <Border Classes="tag warn" VerticalAlignment="Center"><TextBlock Text="locked" /></Border>
+        <TextBlock Classes="small" Text="{Binding Sessions.HeldText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+        <Button Classes="btn sm" Content="Renew lock" Command="{Binding Sessions.RenewCommand}" ToolTip.Tip="Keep the session for another lock period" />
+        <Button Classes="btn sm" Content="Release" Command="{Binding Sessions.ReleaseCommand}"
+                ToolTip.Tip="Let other consumers have the session. Messages you didn't settle go back to it." />
+      </WrapPanel>
+
+      <StackPanel Spacing="8" IsVisible="{Binding Sessions.IsStateOpen}">
+        <TextBlock Classes="muted small" Text="{Binding Sessions.StateHint}" TextWrapping="Wrap"
+                   IsVisible="{Binding Sessions.StateHint, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBox Text="{Binding Sessions.StateText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160"
+                 FontFamily="{DynamicResource MonoFont}" IsReadOnly="{Binding Sessions.IsStateBinary}" IsVisible="{Binding Sessions.IsStateLoaded}" />
+        <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding Sessions.HasStateTarget}">
+          <Button Classes="btn sm" Content="Read state" Command="{Binding Sessions.ReadStateCommand}"
+                  ToolTip.Tip="Locks the session for a moment, unless you already hold it" />
+          <Button Classes="btn sm" Content="Save state…" Command="{Binding Sessions.SaveStateCommand}" IsVisible="{Binding Sessions.IsStateLoaded}" />
+          <Button Classes="btn sm danger" Content="Clear state…" Command="{Binding Sessions.ClearStateCommand}" IsVisible="{Binding Sessions.IsStateLoaded}" />
+          <TextBlock Classes="muted small" Text="{Binding Sessions.StateSummary}" VerticalAlignment="Center" />
+        </WrapPanel>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

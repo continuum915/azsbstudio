@@ -73,7 +73,7 @@ public sealed partial class EntityDetailViewModel : ViewModelBase
             Action<ServiceBusMessageView>? editAndSend = routing is null ? null : ShowInSend;
             Func<EntityPath, bool>? duplicateDetection = routing is null ? null : p => HasDuplicateDetection(routing.Graph, p);
             Messages = new MessagesViewModel(row.Path, SubQueue.None, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardTo, massTransit, template,
-                editAndSend, duplicateDetection, () => Row.Counts);
+                editAndSend, duplicateDetection, () => Row.Counts, requiresSession: receivable?.RequiresSession == true);
             DeadLetters = new MessagesViewModel(row.Path, SubQueue.DeadLetter, messages, profile, dialogs, () => RefreshStatsAsync(CancellationToken.None), receivable?.ForwardDeadLetteredMessagesTo, massTransit, template,
                 editAndSend, duplicateDetection, () => Row.Counts);
         }

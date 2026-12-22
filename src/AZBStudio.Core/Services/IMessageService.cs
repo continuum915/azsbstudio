@@ -9,6 +9,9 @@ namespace AZBStudio.Core.Services;
 /// </summary>
 public interface IMessageService : IAsyncDisposable
 {
+    /// <summary>Listing, locking and purging the sessions of a session-enabled entity.</summary>
+    ISessionService Sessions { get; }
+
     /// <summary>Peeks without locking, starting at <paramref name="fromSequenceNumber"/>.</summary>
     Task<IReadOnlyList<ServiceBusMessageView>> PeekAsync(
         EntityPath path,
